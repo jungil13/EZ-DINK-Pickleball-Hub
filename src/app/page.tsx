@@ -47,14 +47,16 @@ export default async function HomePage() {
       {/* Blue & White Editorial Hero Section */}
       <section className="relative overflow-hidden text-white min-h-[68vh] sm:min-h-[78vh] flex items-center">
         <div className="absolute inset-0">
-          <Image
-            src="/images/hero.jpg"
-            alt="EZ DINK Pickleball Hub Courts"
-            fill
-            priority
-            className="object-cover opacity-120"
+          <video
+            src="/videos/teaser.mp4"
+            autoPlay
+            loop
+            muted
+            playsInline
+            poster="/images/hero-court.jpg"
+            className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#09183A]/95 via-[#0F2557]/85 to-[#1E3A8A]/65" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#09183A]/90 via-[#0F2557]/75 to-[#1E3A8A]/55" />
         </div>
 
         <div className="relative max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 sm:py-28">
