@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import SchedulesClient from "@/components/SchedulesClient";
@@ -5,6 +6,25 @@ import { createAdminClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { Court, OperatingHour, PricingRule } from "@/types/database";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Court Schedules",
+  description:
+    "Browse live pickleball court availability and hourly rates at EZ DINK Pickleball Hub, Bulacao, Cebu City.",
+  openGraph: {
+    title: "Court Schedules | EZ DINK Pickleball Hub",
+    description:
+      "Browse live pickleball court availability and hourly rates at EZ DINK Pickleball Hub, Bulacao, Cebu City.",
+    images: [
+      {
+        url: "/images/hero-court.jpg",
+        width: 1200,
+        height: 630,
+        alt: "EZ DINK Pickleball Hub Court Schedules",
+      },
+    ],
+  },
+};
 
 export default async function SchedulesPage() {
   let courts: Court[] = [];

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -8,6 +9,25 @@ import { createAdminClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { FacilityImage, FacilityVideo } from "@/types/database";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Our Facilities",
+  description:
+    "Explore our cushioned tournament-grade courts, photo gallery, and video tours at EZ DINK Pickleball Hub.",
+  openGraph: {
+    title: "Our Facilities | EZ DINK Pickleball Hub",
+    description:
+      "Explore our cushioned tournament-grade courts, photo gallery, and video tours at EZ DINK Pickleball Hub.",
+    images: [
+      {
+        url: "/images/hero-court.jpg",
+        width: 1200,
+        height: 630,
+        alt: "EZ DINK Pickleball Hub Facilities",
+      },
+    ],
+  },
+};
 
 export default async function FacilitiesPage() {
   let images: FacilityImage[] = [];

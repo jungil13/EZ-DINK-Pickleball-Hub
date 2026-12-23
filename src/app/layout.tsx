@@ -16,10 +16,43 @@ const outfit = Outfit({
   weight: ["600", "700", "800", "900"],
 });
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+
 export const metadata: Metadata = {
-  title: "EZ DINK Pickleball Hub | Court Reservations & Facilities",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: "EZ DINK Pickleball Hub | Court Reservations & Facilities",
+    template: "%s | EZ DINK Pickleball Hub",
+  },
   description:
-    "Reserve your pickleball court in seconds at EZ DINK Pickleball Hub. Let's Play. Let's Dink.",
+    "Reserve your pickleball court in seconds at EZ DINK Pickleball Hub in Bulacao, Cebu City. Let's Play. Let's Dink.",
+  icons: {
+    icon: "/images/ez-dink-logo.jpg",
+    apple: "/images/ez-dink-logo.jpg",
+  },
+  openGraph: {
+    title: "EZ DINK Pickleball Hub | Let's Play. Let's Dink.",
+    description:
+      "2 tournament-grade courts in Bulacao, Cebu City. Check live schedules and reserve your pickleball court online.",
+    siteName: "EZ DINK Pickleball Hub",
+    locale: "en_PH",
+    type: "website",
+    images: [
+      {
+        url: "/images/hero-court.jpg",
+        width: 1200,
+        height: 630,
+        alt: "EZ DINK Pickleball Hub Courts",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "EZ DINK Pickleball Hub | Let's Play. Let's Dink.",
+    description:
+      "2 tournament-grade courts in Bulacao, Cebu City. Check live schedules and reserve your pickleball court online.",
+    images: ["/images/hero-court.jpg"],
+  },
 };
 
 export default function RootLayout({

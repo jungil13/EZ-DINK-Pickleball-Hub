@@ -69,7 +69,7 @@ export default async function HomePage() {
 
             {/* Giant Two-Tone Display Brand */}
             <h1 className="text-5xl sm:text-7xl lg:text-8xl font-black tracking-tight leading-none uppercase select-none">
-              <span className="text-white">E Z </span>
+              <span className="text-white">EZ </span>
               <span className="text-[#93C5FD]">DINK</span>
             </h1>
 
