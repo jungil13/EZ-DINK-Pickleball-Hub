@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import {
   Search,
   Eye,
@@ -11,7 +11,9 @@ import {
   X,
   AlertTriangle,
   Loader2,
+  FileSpreadsheet,
 } from "lucide-react";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { formatTime12h, formatCurrency } from "@/lib/pricing";
 import type { Court, Reservation } from "@/types/database";
 
@@ -40,6 +42,48 @@ export default function ReservationsManager({
   const [newCourtId, setNewCourtId] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
+
+  const fetchLatestReservations = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/reservations", { cache: "no-store" });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json.reservations)) {
+          setReservations(json.reservations as Reservation[]);
+        }
+      }
+    } catch (err) {
+      console.error("Failed to refresh reservations:", err);
+    }
+  }, []);
+
+  // Live Realtime updates when new reservations or payments arrive
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const supabase = createClient();
+
+    const channel = supabase
+      .channel("admin-reservations-live")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "reservations" },
+        () => {
+          fetchLatestReservations();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "payments" },
+        () => {
+          fetchLatestReservations();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchLatestReservations]);
 
   const filtered = useMemo(() => {
     return reservations.filter((r) => {
@@ -138,16 +182,94 @@ export default function ReservationsManager({
     }
   }
 
+  function exportToExcel() {
+    const sanitizeCsvCell = (val: string | number | null | undefined) => {
+      const str = String(val ?? "");
+      // Prevent Excel formula injection
+      const safe = /^[=+\-@]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      "Reference Code",
+      "Status",
+      "Date",
+      "Start Time",
+      "End Time",
+      "Duration (mins)",
+      "Court",
+      "Customer Name",
+      "Mobile Number",
+      "Email Address",
+      "Total Amount (PHP)",
+      "Payment Verification",
+      "Admin Notes",
+      "Created At",
+    ];
+
+    const rows = filtered.map((r) => [
+      r.reference_code,
+      r.status.replace("_", " ").toUpperCase(),
+      r.reservation_date,
+      formatTime12h(r.start_time),
+      formatTime12h(r.end_time),
+      r.duration_minutes,
+      r.courts?.name || "Court",
+      r.customer_name,
+      r.customer_mobile,
+      r.customer_email,
+      Number(r.total_amount).toFixed(2),
+      r.payments?.[0]?.verification_status || "pending",
+      r.admin_notes || "",
+      new Date(r.created_at).toLocaleString(),
+    ]);
+
+    const csvContent =
+      "\uFEFF" +
+      [headers, ...rows]
+        .map((row) => row.map(sanitizeCsvCell).join(","))
+        .join("\r\n");
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const dateSuffix = dateFilter || new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `ez-dink-reservations-${dateSuffix}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-[#163020]">
-          Reservation Management
-        </h1>
-        <p className="text-stone-600 mt-1">
-          Verify payment screenshots, confirm or reject bookings, and manage
-          schedules.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0F2557]">
+              Reservation Management
+            </h1>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              Live
+            </span>
+          </div>
+          <p className="text-stone-600 mt-1">
+            Verify payment screenshots, confirm or reject bookings, and manage
+            schedules.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={exportToExcel}
+          disabled={filtered.length === 0}
+          className="inline-flex items-center gap-2 bg-[#0F2557] hover:bg-[#1D4ED8] disabled:bg-stone-300 text-white font-bold text-sm px-5 py-3 rounded-xl shadow-xs transition-colors"
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          Export Excel ({filtered.length})
+        </button>
       </div>
 
       {/* Filters */}

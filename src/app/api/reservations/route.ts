@@ -308,12 +308,18 @@ export async function POST(request: NextRequest) {
 
     // Send emails (non-blocking for user response)
     const emailEnabled = siteSettings?.email_notifications_enabled !== false;
+    let customerEmailResult: {
+      sent: boolean;
+      provider?: string;
+      error?: string;
+    } | null = null;
+
     if (emailEnabled) {
       const adminEmail =
         siteSettings?.admin_notification_email ||
         process.env.ADMIN_NOTIFICATION_EMAIL;
 
-      await Promise.allSettled([
+      const [custRes] = await Promise.all([
         sendReservationEmail({
           to: data.customerEmail,
           eventType: "reservation_submitted",
@@ -338,8 +344,9 @@ export async function POST(request: NextRequest) {
               endTime: endTimeNorm,
               totalAmount,
             })
-          : Promise.resolve(),
+          : Promise.resolve(null),
       ]);
+      customerEmailResult = custRes;
     }
 
     return NextResponse.json(
@@ -348,6 +355,8 @@ export async function POST(request: NextRequest) {
         referenceCode,
         reservationId: rpcResult?.reservation_id,
         totalAmount,
+        emailSent: customerEmailResult?.sent ?? false,
+        emailError: customerEmailResult?.error ?? null,
       },
       { status: 201 }
     );

@@ -27,7 +27,6 @@ export const metadata: Metadata = {
   description:
     "Reserve your pickleball court in seconds at EZ DINK Pickleball Hub in Bulacao, Cebu City. Let's Play. Let's Dink.",
   icons: {
-    icon: "/images/ez-dink-logo.jpg",
     apple: "/images/ez-dink-logo.jpg",
   },
   openGraph: {

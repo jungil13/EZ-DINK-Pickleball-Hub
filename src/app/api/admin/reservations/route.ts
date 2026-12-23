@@ -23,6 +23,37 @@ const actionSchema = z.object({
   newCourtId: z.string().uuid().optional(),
 });
 
+export async function GET() {
+  try {
+    const admin = await getAuthenticatedAdmin();
+    if (!admin) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const adminClient = createAdminClient();
+    const { data, error } = await adminClient
+      .from("reservations")
+      .select("*, courts(id, name), payments(*)")
+      .order("created_at", { ascending: false })
+      .limit(200);
+
+    if (error) {
+      return NextResponse.json(
+        { error: "Failed to fetch reservations." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ reservations: data ?? [] });
+  } catch (err) {
+    console.error("GET /api/admin/reservations error:", err);
+    return NextResponse.json(
+      { error: "Failed to fetch reservations." },
+      { status: 500 }
+    );
+  }
+}
+
 export async function PATCH(request: NextRequest) {
   try {
     if (!isSameOriginRequest(request)) {

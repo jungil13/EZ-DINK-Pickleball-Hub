@@ -195,13 +195,30 @@ export async function sendReservationEmail(
 
       if (error) {
         console.error("Resend API error:", error);
-        return { sent: false, provider: "resend", error: error.message };
+        // If SMTP is configured as a fallback, continue to Option B instead of failing
+        if (
+          !(
+            process.env.SMTP_HOST &&
+            process.env.SMTP_USER &&
+            process.env.SMTP_PASS
+          )
+        ) {
+          return { sent: false, provider: "resend", error: error.message };
+        }
+      } else {
+        return { sent: true, provider: "resend" };
       }
-
-      return { sent: true, provider: "resend" };
     } catch (err) {
       console.error("Resend email error:", err);
-      return { sent: false, provider: "resend", error: String(err) };
+      if (
+        !(
+          process.env.SMTP_HOST &&
+          process.env.SMTP_USER &&
+          process.env.SMTP_PASS
+        )
+      ) {
+        return { sent: false, provider: "resend", error: String(err) };
+      }
     }
   }
 
