@@ -1,69 +1,149 @@
 import Image from "next/image";
+import Link from "next/link";
+import { ArrowRight, MapPin, Phone, MessageCircle } from "lucide-react";
+import Navbar from "@/components/Navbar";
+import Footer from "@/components/Footer";
+import ReservationClient from "@/components/ReservationClient";
+import StatusLookup from "@/components/StatusLookup";
+import { createAdminClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import type {
+  Court,
+  OperatingHour,
+  PaymentSettings,
+  PricingRule,
+} from "@/types/database";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function HomePage() {
+  let courts: Court[] = [];
+  let operatingHours: OperatingHour[] = [];
+  let pricingRules: PricingRule[] = [];
+  let paymentSettings: PaymentSettings | null = null;
+
+  if (isSupabaseConfigured()) {
+    const supabase = createAdminClient();
+    const [courtsRes, hoursRes, rulesRes, paymentRes] = await Promise.all([
+      supabase
+        .from("courts")
+        .select("*")
+        .eq("is_active", true)
+        .order("display_order"),
+      supabase.from("operating_hours").select("*").order("day_of_week"),
+      supabase.from("pricing_rules").select("*").eq("is_active", true),
+      supabase.from("payment_settings").select("*").limit(1).single(),
+    ]);
+
+    courts = (courtsRes.data ?? []) as Court[];
+    operatingHours = (hoursRes.data ?? []) as OperatingHour[];
+    pricingRules = (rulesRes.data ?? []) as PricingRule[];
+    paymentSettings = (paymentRes.data ?? null) as PaymentSettings | null;
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
+      <Navbar />
+
+      {/* Blue & White Editorial Hero Section */}
+      <section className="relative overflow-hidden text-white min-h-[68vh] sm:min-h-[78vh] flex items-center">
+        <div className="absolute inset-0">
+          <Image
+            src="/images/hero.jpg"
+            alt="EZ DINK Pickleball Hub Courts"
+            fill
+            priority
+            className="object-cover opacity-120"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#09183A]/95 via-[#0F2557]/85 to-[#1E3A8A]/65" />
+        </div>
+
+        <div className="relative max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 sm:py-28">
+          <div className="max-w-3xl" data-aos="fade-up">
+            {/* Location Pill */}
+            <div className="inline-flex items-center gap-2.5 bg-white/10 backdrop-blur-xs border border-white/20 rounded-full px-4 py-1.5 mb-8">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#93C5FD]" />
+              <span className="text-[11px] sm:text-xs font-bold tracking-[0.22em] text-blue-100 uppercase">
+                Bulacao, Cebu City • Premier Pickleball Hub
+              </span>
+            </div>
+
+            {/* Giant Two-Tone Display Brand */}
+            <h1 className="text-5xl sm:text-7xl lg:text-8xl font-black tracking-tight leading-none uppercase select-none">
+              <span className="text-white">E Z </span>
+              <span className="text-[#93C5FD]">DINK</span>
+            </h1>
+
+            {/* Rule + Subtitle */}
+            <div className="flex items-center gap-4 mt-5">
+              <span className="w-8 h-[1px] bg-blue-300/60" />
+              <span className="text-xs sm:text-sm font-bold tracking-[0.3em] text-blue-100 uppercase">
+                Pickleball Hub
+              </span>
+            </div>
+
+            {/* Tagline */}
+            <p className="mt-7 text-xl sm:text-2xl text-slate-200 font-normal">
+              <span className="font-extrabold text-white">
+                LET&apos;S PLAY. LET&apos;S DINK.
+              </span>{" "}
+              <span className="block sm:inline text-blue-100/90 text-lg sm:text-xl mt-1 sm:mt-0">
+                2 tournament-grade courts and effortless online reservations.
+              </span>
+            </p>
+
+            {/* Dual CTA Buttons */}
+            <div className="mt-8 sm:mt-9 flex flex-col sm:flex-row flex-wrap gap-3 sm:gap-4">
+              <a
+                href="#reserve"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-white hover:bg-blue-100 text-[#0F2557] font-extrabold text-xs sm:text-sm tracking-[0.15em] uppercase px-8 py-4 rounded-lg shadow-lg transition-all"
+              >
+                Reserve Your Court
+                <ArrowRight className="w-4 h-4" />
+              </a>
+              <Link
+                href="/facilities"
+                className="w-full sm:w-auto inline-flex items-center justify-center bg-white/10 hover:bg-white/20 text-white border border-white/25 font-bold text-xs sm:text-sm tracking-[0.15em] uppercase px-8 py-4 rounded-lg backdrop-blur-xs transition-all"
+              >
+                Explore Facilities
+              </Link>
+            </div>
+
+            {/* Location & Contact Strip */}
+            <div className="mt-10 pt-6 border-t border-white/15 flex flex-wrap gap-x-8 gap-y-2 text-xs sm:text-sm text-blue-100/90">
+              <span className="inline-flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-[#93C5FD] shrink-0" />
+                Gumamela Street, St. Jude Acres, Bulacao, Cebu City, 6000
+              </span>
+              <a
+                href="tel:09694396555"
+                className="inline-flex items-center gap-2 hover:text-white transition-colors font-semibold"
+              >
+                <Phone className="w-4 h-4 text-[#93C5FD] shrink-0" />
+                0969 439 6555
+              </a>
+              <span className="inline-flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-[#93C5FD] shrink-0" />
+                Messenger: EZ Dink Pickleball Hub
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Reservation Grid */}
+      <main className="flex-1">
+        <ReservationClient
+          initialCourts={courts}
+          initialOperatingHours={operatingHours}
+          initialPricingRules={pricingRules}
+          initialPaymentSettings={paymentSettings}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+
+        {/* Reservation Status Lookup */}
+        <StatusLookup />
       </main>
+
+      <Footer />
     </div>
   );
 }

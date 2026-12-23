@@ -1,0 +1,239 @@
+import { Resend } from "resend";
+import nodemailer from "nodemailer";
+import { formatTime12h, formatCurrency } from "./pricing";
+
+export type EmailEventType =
+  | "reservation_submitted"
+  | "payment_confirmed"
+  | "payment_rejected"
+  | "reservation_cancelled"
+  | "reservation_rescheduled"
+  | "admin_new_reservation";
+
+interface SendReservationEmailParams {
+  to: string;
+  eventType: EmailEventType;
+  referenceCode: string;
+  customerName: string;
+  courtName: string;
+  reservationDate: string;
+  startTime: string;
+  endTime: string;
+  totalAmount: number;
+  numberOfPlayers?: number;
+  reason?: string;
+}
+
+function buildEmailHtml(params: SendReservationEmailParams): {
+  subject: string;
+  html: string;
+} {
+  const timeRange = `${formatTime12h(params.startTime)} - ${formatTime12h(
+    params.endTime
+  )}`;
+  const amountStr = formatCurrency(params.totalAmount);
+
+  const badgeMap: Record<
+    EmailEventType,
+    { subject: string; heading: string; badge: string; color: string; intro: string }
+  > = {
+    reservation_submitted: {
+      subject: `[EZ DINK] Reservation Received — ${params.referenceCode}`,
+      heading: "Reservation Received",
+      badge: "Pending Verification",
+      color: "#D97706",
+      intro:
+        "Thank you for booking with EZ DINK Pickleball Hub! We have received your reservation and payment screenshot. Our team will verify your payment shortly.",
+    },
+    payment_confirmed: {
+      subject: `[EZ DINK] Booking Confirmed! — ${params.referenceCode}`,
+      heading: "Your Court is Confirmed!",
+      badge: "Confirmed",
+      color: "#15803D",
+      intro:
+        "Great news! Your payment has been verified and your court reservation is confirmed. See you on the court!",
+    },
+    payment_rejected: {
+      subject: `[EZ DINK] Payment Verification Issue — ${params.referenceCode}`,
+      heading: "Payment Could Not Be Verified",
+      badge: "Rejected",
+      color: "#DC2626",
+      intro:
+        "We were unable to verify your payment receipt for this reservation. Please review the note below or contact us for assistance.",
+    },
+    reservation_cancelled: {
+      subject: `[EZ DINK] Reservation Cancelled — ${params.referenceCode}`,
+      heading: "Reservation Cancelled",
+      badge: "Cancelled",
+      color: "#6B7280",
+      intro:
+        "Your court reservation at EZ DINK Pickleball Hub has been cancelled.",
+    },
+    reservation_rescheduled: {
+      subject: `[EZ DINK] Reservation Rescheduled — ${params.referenceCode}`,
+      heading: "Reservation Rescheduled",
+      badge: "Updated Schedule",
+      color: "#1D4ED8",
+      intro:
+        "Your court reservation has been rescheduled. Please review your updated court date and time below.",
+    },
+    admin_new_reservation: {
+      subject: `[EZ DINK Admin] New Booking ${params.referenceCode} — Needs Verification`,
+      heading: "New Reservation & Receipt Uploaded",
+      badge: "Action Required",
+      color: "#15803D",
+      intro: `${params.customerName} submitted a new court reservation and uploaded a payment receipt. Please verify it in the Admin Panel.`,
+    },
+  };
+
+  const meta = badgeMap[params.eventType];
+
+  const html = `
+  <!DOCTYPE html>
+  <html>
+    <body style="margin:0;padding:0;background-color:#FAF9F5;font-family:Arial,Helvetica,sans-serif;color:#1F2937;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px;">
+        <tr>
+          <td align="center">
+            <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E5E7EB;">
+              <tr>
+                <td style="background:#163020;padding:24px 32px;text-align:center;">
+                  <div style="font-size:24px;font-weight:800;color:#FFFFFF;letter-spacing:1px;">EZ DINK</div>
+                  <div style="font-size:12px;color:#A3E635;letter-spacing:2px;margin-top:4px;">PICKLEBALL HUB</div>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:32px;">
+                  <span style="display:inline-block;padding:6px 14px;border-radius:999px;background:${meta.color};color:#FFFFFF;font-size:12px;font-weight:700;text-transform:uppercase;">
+                    ${meta.badge}
+                  </span>
+                  <h1 style="margin:16px 0 8px;font-size:24px;color:#111827;">${meta.heading}</h1>
+                  <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#4B5563;">
+                    Hi ${params.customerName},<br/><br/>
+                    ${meta.intro}
+                  </p>
+                  ${
+                    params.reason
+                      ? `<div style="margin-bottom:20px;padding:14px 16px;border-radius:10px;background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;font-size:14px;"><strong>Note:</strong> ${params.reason}</div>`
+                      : ""
+                  }
+                  <table width="100%" cellpadding="0" cellspacing="0" style="background:#FAF9F5;border-radius:12px;padding:20px;border:1px solid #E5E7EB;">
+                    <tr>
+                      <td style="padding:6px 0;color:#6B7280;font-size:14px;">Reference Code</td>
+                      <td style="padding:6px 0;text-align:right;font-weight:700;font-size:15px;color:#111827;">${params.referenceCode}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:6px 0;color:#6B7280;font-size:14px;">Court</td>
+                      <td style="padding:6px 0;text-align:right;font-weight:600;font-size:14px;">${params.courtName}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:6px 0;color:#6B7280;font-size:14px;">Date</td>
+                      <td style="padding:6px 0;text-align:right;font-weight:600;font-size:14px;">${params.reservationDate}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:6px 0;color:#6B7280;font-size:14px;">Time</td>
+                      <td style="padding:6px 0;text-align:right;font-weight:600;font-size:14px;">${timeRange}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:10px 0 0;border-top:1px solid #E5E7EB;color:#111827;font-weight:700;font-size:15px;">Total Amount</td>
+                      <td style="padding:10px 0 0;border-top:1px solid #E5E7EB;text-align:right;color:#15803D;font-weight:800;font-size:18px;">${amountStr}</td>
+                    </tr>
+                  </table>
+                  <p style="margin:24px 0 0;font-size:13px;color:#6B7280;text-align:center;">
+                    You can check your reservation status anytime on our website using your Reference Code and Email Address.
+                  </p>
+                </td>
+              </tr>
+              <tr>
+                <td style="background:#F3F4F6;padding:16px 32px;text-align:center;font-size:12px;color:#6B7280;">
+                  EZ DINK Pickleball Hub • Let's Play. Let's Dink.
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </body>
+  </html>`;
+
+  return { subject: meta.subject, html };
+}
+
+export async function sendReservationEmail(
+  params: SendReservationEmailParams
+): Promise<{ sent: boolean; provider?: string; error?: string }> {
+  const { subject, html } = buildEmailHtml(params);
+  const configuredFrom =
+    process.env.EMAIL_FROM ||
+    "EZ DINK Pickleball Hub <onboarding@resend.dev>";
+
+  // Option A: Resend
+  if (process.env.RESEND_API_KEY) {
+    try {
+      const resend = new Resend(process.env.RESEND_API_KEY);
+      let { error } = await resend.emails.send({
+        from: configuredFrom,
+        to: params.to,
+        subject,
+        html,
+      });
+
+      // If custom domain is not verified in Resend, automatically retry with Resend's verified onboarding sender
+      if (
+        error &&
+        configuredFrom !== "EZ DINK Pickleball Hub <onboarding@resend.dev>" &&
+        /domain|verify|verified/i.test(error.message || "")
+      ) {
+        const retry = await resend.emails.send({
+          from: "EZ DINK Pickleball Hub <onboarding@resend.dev>",
+          to: params.to,
+          subject,
+          html,
+        });
+        error = retry.error;
+      }
+
+      if (error) {
+        console.error("Resend API error:", error);
+        return { sent: false, provider: "resend", error: error.message };
+      }
+
+      return { sent: true, provider: "resend" };
+    } catch (err) {
+      console.error("Resend email error:", err);
+      return { sent: false, provider: "resend", error: String(err) };
+    }
+  }
+
+  // Option B: SMTP (Nodemailer)
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port: Number(process.env.SMTP_PORT || 587),
+        secure: process.env.SMTP_SECURE === "true",
+        auth: {
+          user: process.env.SMTP_USER,
+          pass: process.env.SMTP_PASS,
+        },
+      });
+
+      await transporter.sendMail({
+        from: configuredFrom,
+        to: params.to,
+        subject,
+        html,
+      });
+      return { sent: true, provider: "smtp" };
+    } catch (err) {
+      console.error("SMTP email error:", err);
+      return { sent: false, provider: "smtp", error: String(err) };
+    }
+  }
+
+  // Graceful no-op in local dev without email keys
+  console.info(
+    `[Email Skipped - No Provider Configured] To: ${params.to} | Subject: ${subject}`
+  );
+  return { sent: false, error: "No email provider configured" };
+}
