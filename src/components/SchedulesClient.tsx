@@ -368,7 +368,7 @@ export default function SchedulesClient({
 
           <div className="flex items-center gap-2 text-xs font-semibold text-amber-700">
             <Info className="w-3.5 h-3.5 shrink-0" />
-            <span>Click any open green slot to reserve your court.</span>
+            <span>Click any open slot to reserve your court.</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-semibold text-stone-600">

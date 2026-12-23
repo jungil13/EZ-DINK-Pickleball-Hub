@@ -665,7 +665,7 @@ export default function ReservationClient({
 
               <div className="flex items-center gap-2 text-xs font-semibold text-amber-700">
                 <Info className="w-3.5 h-3.5 shrink-0" />
-                <span>Select any open green slot below to add it to your booking.</span>
+                <span>Select any open slot below to add it to your booking.</span>
               </div>
 
               <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-semibold text-stone-600">
