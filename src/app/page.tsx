@@ -59,15 +59,15 @@ export default async function HomePage() {
           <div className="absolute inset-0 bg-gradient-to-r from-[#09183A]/90 via-[#0F2557]/75 to-[#1E3A8A]/55" />
         </div>
 
-        <div className="relative max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 sm:py-28">
+        <div className="relative max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
           <div className="max-w-3xl" data-aos="fade-up">
-            {/* Location Pill */}
+            {/* Location Pill
             <div className="inline-flex items-center gap-2.5 bg-white/10 backdrop-blur-xs border border-white/20 rounded-full px-4 py-1.5 mb-8">
               <span className="w-1.5 h-1.5 rounded-full bg-[#93C5FD]" />
               <span className="text-[11px] sm:text-xs font-bold tracking-[0.22em] text-blue-100 uppercase">
                 Bulacao, Cebu City • Premier Pickleball Hub
               </span>
-            </div>
+            </div> */}
 
             {/* Giant Two-Tone Display Brand */}
             <h1 className="text-5xl sm:text-7xl lg:text-8xl font-black tracking-tight leading-none uppercase select-none">

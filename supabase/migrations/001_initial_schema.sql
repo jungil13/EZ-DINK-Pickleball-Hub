@@ -147,7 +147,7 @@ CREATE TABLE IF NOT EXISTS public.payment_settings (
   account_number TEXT NOT NULL DEFAULT '',
   qr_image_url TEXT DEFAULT '',
   qr_storage_path TEXT DEFAULT '',
-  instructions TEXT NOT NULL DEFAULT '1. Scan the GCash QR code using your GCash app.\n2. Pay the exact total amount shown in your summary.\n3. Take a clear screenshot of your GCash receipt showing the Reference Number and Amount.\n4. Upload the screenshot below to submit your reservation.',
+  instructions TEXT NOT NULL DEFAULT E'1. Scan the GCash QR code using your GCash app.\n2. Pay the exact total amount shown in your summary.\n3. Take a clear screenshot of your GCash receipt showing the Reference Number and Amount.\n4. Upload the screenshot below to submit your reservation.',
   is_enabled BOOLEAN NOT NULL DEFAULT true,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

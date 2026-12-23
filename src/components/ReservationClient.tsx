@@ -1056,12 +1056,24 @@ export default function ReservationClient({
             </div>
 
             <div className="space-y-4">
-              <div className="text-sm text-stone-700 whitespace-pre-line">
-                <p className="font-extrabold text-[#163020] mb-1">
+              <div className="text-sm text-stone-700">
+                <p className="font-extrabold text-[#0F2557] mb-2">
                   Payment Instructions:
                 </p>
-                {paymentSettings?.instructions ||
-                  "1. Scan the QR code.\n2. Pay the exact total amount.\n3. Upload your payment screenshot below."}
+                <div className="space-y-1.5 leading-relaxed">
+                  {(
+                    paymentSettings?.instructions ||
+                    "1. Scan the QR code.\n2. Pay the exact total amount.\n3. Upload your payment screenshot below."
+                  )
+                    .split(/\\n|\r?\n/)
+                    .map((line) => line.trim())
+                    .filter(Boolean)
+                    .map((line, i) => (
+                      <p key={i} className="m-0">
+                        {line}
+                      </p>
+                    ))}
+                </div>
               </div>
 
               <label className="flex flex-col items-center justify-center w-full min-h-[120px] border-2 border-dashed border-[#1D4ED8]/50 hover:border-[#1D4ED8] rounded-2xl bg-white cursor-pointer p-4 transition-colors text-center">

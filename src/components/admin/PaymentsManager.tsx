@@ -201,7 +201,7 @@ export default function PaymentsManager({
             </label>
             <textarea
               rows={4}
-              value={settings.instructions}
+              value={settings.instructions.replace(/\\n/g, "\n")}
               onChange={(e) =>
                 setSettings((p) => ({ ...p, instructions: e.target.value }))
               }
