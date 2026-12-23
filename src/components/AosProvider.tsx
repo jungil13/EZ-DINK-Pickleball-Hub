@@ -2,8 +2,6 @@
 
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
-import AOS from "aos";
-import "aos/dist/aos.css";
 
 export default function AosProvider({
   children,
@@ -13,30 +11,34 @@ export default function AosProvider({
   const pathname = usePathname();
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const elements = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-aos]")
+    );
+    if (elements.length === 0) return;
 
-    const initAos = () => {
-      timer = setTimeout(() => {
-        AOS.init({
-          duration: 700,
-          once: true,
-          easing: "ease-out-cubic",
-          offset: 30,
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const el = entry.target as HTMLElement;
+            const delay = el.getAttribute("data-aos-delay");
+            if (delay) {
+              el.style.transitionDelay = `${delay}ms`;
+            }
+            el.setAttribute("data-aos-visible", "true");
+            observer.unobserve(el);
+          }
         });
-        AOS.refreshHard();
-      }, 250);
-    };
+      },
+      { threshold: 0.05, rootMargin: "0px 0px -20px 0px" }
+    );
 
-    if (document.readyState === "complete") {
-      initAos();
-    } else {
-      window.addEventListener("load", initAos, { once: true });
-    }
+    elements.forEach((el) => {
+      el.setAttribute("data-aos-ready", "true");
+      observer.observe(el);
+    });
 
-    return () => {
-      window.removeEventListener("load", initAos);
-      if (timer) clearTimeout(timer);
-    };
+    return () => observer.disconnect();
   }, [pathname]);
 
   return <>{children}</>;

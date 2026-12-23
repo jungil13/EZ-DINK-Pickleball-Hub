@@ -42,3 +42,16 @@ h3,
   border: 1px solid rgba(255, 255, 255, 0.75);
   box-shadow: 0 12px 36px -12px rgba(15, 37, 87, 0.12);
 }
+
+/* Hydration-safe scroll-reveal animations for [data-aos] elements */
+[data-aos][data-aos-ready="true"] {
+  opacity: 0;
+  transform: translate3d(0, 20px, 0);
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-aos][data-aos-visible="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
