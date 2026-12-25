@@ -28,8 +28,9 @@ export function minutesToTime(totalMinutes: number): string {
 
 export function formatTime12h(timeStr: string): string {
   const [hRaw, mRaw] = timeStr.split(":").map(Number);
-  const period = hRaw >= 12 ? "PM" : "AM";
-  const h = hRaw % 12 === 0 ? 12 : hRaw % 12;
+  const hNorm = hRaw % 24;
+  const period = hNorm >= 12 ? "PM" : "AM";
+  const h = hNorm % 12 === 0 ? 12 : hNorm % 12;
   const m = (mRaw ?? 0).toString().padStart(2, "0");
   return `${h}:${m} ${period}`;
 }
@@ -70,7 +71,8 @@ export function getHourlyRateForSlot(params: {
     if (r.court_id && r.court_id !== courtId) return false;
     if (!r.start_time || !r.end_time) return false;
     const startM = timeToMinutes(r.start_time);
-    const endM = timeToMinutes(r.end_time);
+    let endM = timeToMinutes(r.end_time);
+    if (endM <= startM) endM += 24 * 60;
     return slotMinutes >= startM && slotMinutes < endM;
   });
   if (peakRule) return Number(peakRule.hourly_rate);
@@ -84,7 +86,7 @@ export function getHourlyRateForSlot(params: {
 
   if (dayRule) return Number(dayRule.hourly_rate);
 
-  return isWeekend ? 450 : 350;
+  return slotMinutes >= 17 * 60 ? 500 : 400;
 }
 
 export function generateTimeSlotsForCourt(params: {
@@ -126,7 +128,10 @@ export function generateTimeSlotsForCourt(params: {
   }
 
   const openMin = timeToMinutes(dayConfig.open_time);
-  const closeMin = timeToMinutes(dayConfig.close_time);
+  let closeMin = timeToMinutes(dayConfig.close_time);
+  if (closeMin <= openMin) {
+    closeMin += 24 * 60;
+  }
   const interval = dayConfig.slot_interval_minutes || 60;
   const duration = durationMinutes || dayConfig.default_duration_minutes || 60;
 
