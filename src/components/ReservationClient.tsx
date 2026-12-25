@@ -121,7 +121,6 @@ export default function ReservationClient({
     message: string;
     remainingSeconds?: number;
   } | null>(null);
-  const [holdCountdown, setHoldCountdown] = useState<number | null>(null);
 
   useEffect(() => {
     const storageKey = "ezdink_hold_session_id";
@@ -232,29 +231,6 @@ export default function ReservationClient({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [conflictNotice]);
-
-  // Tick live countdown when user has holds on the review step
-  useEffect(() => {
-    if (step !== "review" || selectedSlots.length === 0 || !sessionId) {
-      setHoldCountdown(null);
-      return;
-    }
-    const updateCountdown = () => {
-      const myExpiryTimes = activeHolds
-        .filter((h) => h.session_id === sessionId)
-        .map((h) => new Date(h.expires_at).getTime());
-      if (myExpiryTimes.length === 0) {
-        setHoldCountdown(null);
-        return;
-      }
-      const earliest = Math.min(...myExpiryTimes);
-      const secs = Math.max(0, Math.ceil((earliest - Date.now()) / 1000));
-      setHoldCountdown(secs);
-    };
-    updateCountdown();
-    const timer = setInterval(updateCountdown, 1000);
-    return () => clearInterval(timer);
-  }, [step, selectedSlots.length, activeHolds, sessionId]);
 
   useEffect(() => {
     if (!qrModalOpen) return;
@@ -1271,23 +1247,6 @@ export default function ReservationClient({
               Back
             </button>
           </div>
-
-          {/* Temporary Hold Notice Banner */}
-          {holdCountdown !== null && holdCountdown > 0 && (
-            <div className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm font-semibold">
-              <Clock className="w-4 h-4 shrink-0 text-amber-600" />
-              <span>
-                Your selected slot
-                {selectedSlots.length === 1 ? " is" : "s are"} temporarily held
-                for you. Please complete your booking within{" "}
-                <strong className="font-black">
-                  {Math.floor(holdCountdown / 60)}:
-                  {String(holdCountdown % 60).padStart(2, "0")}
-                </strong>
-                .
-              </span>
-            </div>
-          )}
 
           {/* Summary */}
           <div className="bg-[#FAF9F5] rounded-2xl border border-stone-200 p-5 space-y-3">
