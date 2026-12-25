@@ -21,6 +21,7 @@ import {
   Copy,
   Check,
   ZoomIn,
+  Clock,
 } from "lucide-react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
@@ -36,6 +37,7 @@ import type {
   OperatingHour,
   PaymentSettings,
   PricingRule,
+  SlotHold,
 } from "@/types/database";
 
 interface ReservationClientProps {
@@ -107,7 +109,37 @@ export default function ReservationClient({
     CourtAvailabilitySlot[]
   >([]);
   const [dateBlockedSlots, setDateBlockedSlots] = useState<BlockedSlot[]>([]);
+  const [activeHolds, setActiveHolds] = useState<SlotHold[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
+
+  // Anonymous per-tab session ID for temporary 5-minute slot holds
+  const [sessionId, setSessionId] = useState<string>("");
+  const [holdingSlotKey, setHoldingSlotKey] = useState<string | null>(null);
+  const [conflictNotice, setConflictNotice] = useState<{
+    courtName: string;
+    label: string;
+    message: string;
+    remainingSeconds?: number;
+  } | null>(null);
+  const [holdCountdown, setHoldCountdown] = useState<number | null>(null);
+
+  useEffect(() => {
+    const storageKey = "ezdink_hold_session_id";
+    let id = "";
+    try {
+      id = window.sessionStorage.getItem(storageKey) || "";
+      if (!id) {
+        id =
+          typeof crypto !== "undefined" && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        window.sessionStorage.setItem(storageKey, id);
+      }
+    } catch {
+      id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    setSessionId(id);
+  }, []);
 
   // Cart & Step ("grid" | "review")
   const [selectedSlots, setSelectedSlots] = useState<SelectedSlotItem[]>([]);
@@ -138,6 +170,7 @@ export default function ReservationClient({
         const json = await res.json();
         setDateReservations(json.reservations ?? []);
         setDateBlockedSlots(json.blockedSlots ?? []);
+        setActiveHolds(json.activeHolds ?? []);
       }
     } catch (err) {
       console.error("Availability fetch error:", err);
@@ -146,10 +179,82 @@ export default function ReservationClient({
     }
   }, []);
 
+  const releaseSessionHolds = useCallback(
+    async (opts?: {
+      courtId?: string;
+      reservationDate?: string;
+      startTime?: string;
+      keepalive?: boolean;
+    }) => {
+      if (!sessionId) return;
+      try {
+        await fetch("/api/slot-holds", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          keepalive: opts?.keepalive,
+          body: JSON.stringify({
+            sessionId,
+            courtId: opts?.courtId,
+            reservationDate: opts?.reservationDate,
+            startTime: opts?.startTime,
+          }),
+        });
+      } catch {
+        // Best-effort cleanup
+      }
+    },
+    [sessionId]
+  );
+
   useEffect(() => {
     fetchAvailability(selectedDate);
     setSelectedSlots([]);
   }, [selectedDate, fetchAvailability]);
+
+  // Best-effort release of holds when user closes/leaves the tab
+  useEffect(() => {
+    if (!sessionId) return;
+    const handlePageHide = () => {
+      releaseSessionHolds({ keepalive: true });
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [sessionId, releaseSessionHolds]);
+
+  // Close conflict notice modal on Escape
+  useEffect(() => {
+    if (!conflictNotice) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConflictNotice(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [conflictNotice]);
+
+  // Tick live countdown when user has holds on the review step
+  useEffect(() => {
+    if (step !== "review" || selectedSlots.length === 0 || !sessionId) {
+      setHoldCountdown(null);
+      return;
+    }
+    const updateCountdown = () => {
+      const myExpiryTimes = activeHolds
+        .filter((h) => h.session_id === sessionId)
+        .map((h) => new Date(h.expires_at).getTime());
+      if (myExpiryTimes.length === 0) {
+        setHoldCountdown(null);
+        return;
+      }
+      const earliest = Math.min(...myExpiryTimes);
+      const secs = Math.max(0, Math.ceil((earliest - Date.now()) / 1000));
+      setHoldCountdown(secs);
+    };
+    updateCountdown();
+    const timer = setInterval(updateCountdown, 1000);
+    return () => clearInterval(timer);
+  }, [step, selectedSlots.length, activeHolds, sessionId]);
 
   useEffect(() => {
     if (!qrModalOpen) return;
@@ -180,6 +285,11 @@ export default function ReservationClient({
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "blocked_slots" },
+        () => fetchAvailability(selectedDate)
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "slot_holds" },
         () => fetchAvailability(selectedDate)
       )
       .on(
@@ -322,11 +432,23 @@ export default function ReservationClient({
     d.setDate(d.getDate() + days);
     const nextStr = toDateStr(d);
     if (nextStr >= todayStr) {
+      releaseSessionHolds();
       setSelectedDate(nextStr);
     }
   }
 
-  function toggleSlot(
+  function getOtherCustomerHold(courtId: string, startTime: string): SlotHold | undefined {
+    const nowMs = Date.now();
+    return activeHolds.find(
+      (h) =>
+        h.court_id === courtId &&
+        h.start_time === startTime &&
+        h.session_id !== sessionId &&
+        new Date(h.expires_at).getTime() > nowMs
+    );
+  }
+
+  async function toggleSlot(
     court: Court,
     startTime: string,
     endTime: string,
@@ -334,9 +456,99 @@ export default function ReservationClient({
     price: number
   ) {
     const key = `${court.id}|${startTime}`;
+    const alreadySelected = selectedSlots.some((s) => s.key === key);
+
+    if (alreadySelected) {
+      setSelectedSlots((prev) => prev.filter((s) => s.key !== key));
+      setActiveHolds((prev) =>
+        prev.filter(
+          (h) =>
+            !(
+              h.court_id === court.id &&
+              h.start_time === startTime &&
+              h.session_id === sessionId
+            )
+        )
+      );
+      void releaseSessionHolds({
+        courtId: court.id,
+        reservationDate: selectedDate,
+        startTime,
+      });
+      return;
+    }
+
+    // Immediate client-side check if another customer is holding this slot
+    const otherHold = getOtherCustomerHold(court.id, startTime);
+    if (otherHold) {
+      const remainingSeconds = Math.max(
+        1,
+        Math.ceil((new Date(otherHold.expires_at).getTime() - Date.now()) / 1000)
+      );
+      setConflictNotice({
+        courtName: court.name,
+        label,
+        message:
+          "Another customer is currently reviewing this time slot. Please choose another time slot or come back again within 5 minutes.",
+        remainingSeconds,
+      });
+      return;
+    }
+
+    // Server-side atomic 5-minute hold
+    if (sessionId) {
+      setHoldingSlotKey(key);
+      try {
+        const res = await fetch("/api/slot-holds", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            courtId: court.id,
+            reservationDate: selectedDate,
+            startTime,
+            endTime,
+            sessionId,
+          }),
+        });
+        const json = await res.json();
+
+        if (res.status === 409) {
+          setConflictNotice({
+            courtName: court.name,
+            label,
+            message:
+              json.error ||
+              "Another customer is currently reviewing this time slot. Please choose another time slot or come back again within 5 minutes.",
+            remainingSeconds: json.remainingSeconds,
+          });
+          await fetchAvailability(selectedDate);
+          return;
+        }
+
+        if (res.ok && json.expiresAt) {
+          setActiveHolds((prev) => [
+            ...prev.filter(
+              (h) => !(h.court_id === court.id && h.start_time === startTime)
+            ),
+            {
+              court_id: court.id,
+              reservation_date: selectedDate,
+              start_time: startTime,
+              end_time: endTime,
+              session_id: sessionId,
+              expires_at: json.expiresAt,
+            },
+          ]);
+        }
+      } catch {
+        // Proceed gracefully if network hiccups; reservation submit still enforces server lock
+      } finally {
+        setHoldingSlotKey(null);
+      }
+    }
+
     setSelectedSlots((prev) => {
-      const exists = prev.some((s) => s.key === key);
-      if (exists) return prev.filter((s) => s.key !== key);
+      if (prev.some((s) => s.key === key)) return prev;
       return [
         ...prev,
         {
@@ -350,6 +562,69 @@ export default function ReservationClient({
         },
       ];
     });
+  }
+
+  async function goToReviewStep() {
+    if (selectedSlots.length === 0) return;
+
+    // Refresh 5-minute holds on all selected slots before entering review
+    if (sessionId) {
+      for (const slot of selectedSlots) {
+        try {
+          const res = await fetch("/api/slot-holds", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              courtId: slot.courtId,
+              reservationDate: selectedDate,
+              startTime: slot.startTime,
+              endTime: slot.endTime,
+              sessionId,
+            }),
+          });
+          if (res.status === 409) {
+            const json = await res.json();
+            setConflictNotice({
+              courtName: slot.courtName,
+              label: slot.label,
+              message:
+                json.error ||
+                "Another customer is currently reviewing this time slot. Please choose another time slot or come back again within 5 minutes.",
+              remainingSeconds: json.remainingSeconds,
+            });
+            setSelectedSlots((prev) =>
+              prev.filter((item) => item.key !== slot.key)
+            );
+            await fetchAvailability(selectedDate);
+            return;
+          }
+          const json = await res.json();
+          if (res.ok && json.expiresAt) {
+            setActiveHolds((prev) => [
+              ...prev.filter(
+                (h) =>
+                  !(
+                    h.court_id === slot.courtId &&
+                    h.start_time === slot.startTime
+                  )
+              ),
+              {
+                court_id: slot.courtId,
+                reservation_date: selectedDate,
+                start_time: slot.startTime,
+                end_time: slot.endTime,
+                session_id: sessionId,
+                expires_at: json.expiresAt,
+              },
+            ]);
+          }
+        } catch {
+          // Non-blocking
+        }
+      }
+    }
+
+    setStep("review");
   }
 
   const totalAmount = useMemo(
@@ -439,6 +714,7 @@ export default function ReservationClient({
   }
 
   function resetBooking() {
+    void releaseSessionHolds();
     setBookingSuccess(null);
     setSelectedSlots([]);
     setStep("grid");
@@ -647,6 +923,9 @@ export default function ReservationClient({
                           type="button"
                           disabled={disabled}
                           onClick={() => {
+                            if (cell.dateStr !== selectedDate) {
+                              void releaseSessionHolds();
+                            }
                             setSelectedDate(cell.dateStr);
                             setCalendarOpen(false);
                           }}
@@ -700,6 +979,10 @@ export default function ReservationClient({
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-3 h-3 rounded-xs bg-amber-100 border border-amber-300" />
                   Pending
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-xs bg-orange-100 border border-orange-300" />
+                  In Review
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-3 h-3 rounded-xs bg-slate-200" />
@@ -780,10 +1063,17 @@ export default function ReservationClient({
                           });
 
                           if (slot.status === "available") {
+                            const otherHold = getOtherCustomerHold(
+                              court.id,
+                              slot.startTime
+                            );
+                            const isChecking = holdingSlotKey === key;
+
                             return (
                               <button
                                 key={court.id}
                                 type="button"
+                                disabled={isChecking}
                                 onClick={() =>
                                   toggleSlot(
                                     court,
@@ -793,15 +1083,23 @@ export default function ReservationClient({
                                     rate
                                   )
                                 }
-                                className={`col-span-4 h-11 rounded-xl font-extrabold text-xs sm:text-sm transition-all ${
+                                className={`col-span-4 h-11 rounded-xl font-extrabold text-xs sm:text-sm transition-all inline-flex items-center justify-center gap-1 ${
                                   isSelected
                                     ? "bg-[#0F2557] text-white shadow-sm ring-2 ring-blue-400"
+                                    : otherHold
+                                    ? "bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-300 text-[11px] uppercase tracking-wider"
                                     : "bg-blue-50/70 hover:bg-blue-100/80 text-[#1D4ED8] border border-blue-400/70"
                                 }`}
                               >
-                                {isSelected
-                                  ? `✓ ₱${rate}`
-                                  : `₱${rate}`}
+                                {isChecking ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : isSelected ? (
+                                  `✓ ₱${rate}`
+                                ) : otherHold ? (
+                                  "IN REVIEW"
+                                ) : (
+                                  `₱${rate}`
+                                )}
                               </button>
                             );
                           }
@@ -873,11 +1171,26 @@ export default function ReservationClient({
                         </span>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             setSelectedSlots((prev) =>
                               prev.filter((item) => item.key !== s.key)
-                            )
-                          }
+                            );
+                            setActiveHolds((prev) =>
+                              prev.filter(
+                                (h) =>
+                                  !(
+                                    h.court_id === s.courtId &&
+                                    h.start_time === s.startTime &&
+                                    h.session_id === sessionId
+                                  )
+                              )
+                            );
+                            void releaseSessionHolds({
+                              courtId: s.courtId,
+                              reservationDate: selectedDate,
+                              startTime: s.startTime,
+                            });
+                          }}
                           aria-label="Remove slot"
                           className="p-1 rounded-lg hover:bg-stone-200 text-stone-500"
                         >
@@ -902,7 +1215,7 @@ export default function ReservationClient({
             <button
               type="button"
               disabled={selectedSlots.length === 0}
-              onClick={() => setStep("review")}
+              onClick={goToReviewStep}
               className="w-full inline-flex items-center justify-center gap-2 bg-[#0F2557] hover:bg-[#1D4ED8] disabled:bg-stone-200 disabled:text-stone-400 text-white font-bold text-base py-4 px-6 rounded-2xl transition-colors shadow-sm"
             >
               Review Booking
@@ -924,7 +1237,7 @@ export default function ReservationClient({
               </div>
               <button
                 type="button"
-                onClick={() => setStep("review")}
+                onClick={goToReviewStep}
                 className="inline-flex items-center gap-2 bg-[#0F2557] hover:bg-[#1D4ED8] text-white font-bold text-sm px-5 py-3.5 rounded-xl shadow-sm"
               >
                 Review Booking
@@ -958,6 +1271,23 @@ export default function ReservationClient({
               Back
             </button>
           </div>
+
+          {/* Temporary Hold Notice Banner */}
+          {holdCountdown !== null && holdCountdown > 0 && (
+            <div className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm font-semibold">
+              <Clock className="w-4 h-4 shrink-0 text-amber-600" />
+              <span>
+                Your selected slot
+                {selectedSlots.length === 1 ? " is" : "s are"} temporarily held
+                for you. Please complete your booking within{" "}
+                <strong className="font-black">
+                  {Math.floor(holdCountdown / 60)}:
+                  {String(holdCountdown % 60).padStart(2, "0")}
+                </strong>
+                .
+              </span>
+            </div>
+          )}
 
           {/* Summary */}
           <div className="bg-[#FAF9F5] rounded-2xl border border-stone-200 p-5 space-y-3">
@@ -1155,6 +1485,65 @@ export default function ReservationClient({
             )}
           </button>
         </form>
+      )}
+
+      {/* Slot Conflict / Currently Reviewing Notice Modal */}
+      {conflictNotice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Time Slot Currently Being Reviewed"
+          onClick={() => setConflictNotice(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 sm:p-8 text-center"
+          >
+            <button
+              type="button"
+              onClick={() => setConflictNotice(null)}
+              aria-label="Close notice"
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="w-16 h-16 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center mx-auto mb-4">
+              <Clock className="w-8 h-8" />
+            </div>
+
+            <h3 className="text-xl font-black text-[#0F2557]">
+              Slot Currently in Review
+            </h3>
+            <p className="text-xs font-bold uppercase tracking-wider text-orange-600 mt-1">
+              {conflictNotice.courtName} • {conflictNotice.label}
+            </p>
+
+            <p className="text-sm sm:text-base text-stone-600 mt-4 leading-relaxed">
+              {conflictNotice.message}
+            </p>
+
+            {conflictNotice.remainingSeconds &&
+              conflictNotice.remainingSeconds > 0 && (
+                <div className="mt-4 px-4 py-2.5 rounded-xl bg-orange-50 border border-orange-200 text-orange-800 text-xs sm:text-sm font-bold">
+                  Estimated hold remaining:{" "}
+                  {Math.ceil(conflictNotice.remainingSeconds / 60)}{" "}
+                  {Math.ceil(conflictNotice.remainingSeconds / 60) === 1
+                    ? "minute"
+                    : "minutes"}
+                </div>
+              )}
+
+            <button
+              type="button"
+              onClick={() => setConflictNotice(null)}
+              className="mt-6 w-full bg-[#0F2557] hover:bg-[#1D4ED8] text-white font-bold text-sm sm:text-base py-3.5 px-6 rounded-xl transition-colors"
+            >
+              Choose Another Time Slot
+            </button>
+          </div>
+        </div>
       )}
 
       {/* QR Code Preview Modal */}
