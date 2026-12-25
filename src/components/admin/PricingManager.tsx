@@ -18,7 +18,7 @@ export default function PricingManager({
   const [ruleType, setRuleType] =
     useState<PricingRule["rule_type"]>("weekday");
   const [courtId, setCourtId] = useState("");
-  const [hourlyRate, setHourlyRate] = useState("350");
+  const [hourlyRate, setHourlyRate] = useState("400");
 
   async function addRule(e: React.FormEvent) {
     e.preventDefault();
