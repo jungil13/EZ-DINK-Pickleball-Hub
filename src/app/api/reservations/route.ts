@@ -166,8 +166,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const actualDuration =
-      timeToMinutes(endTimeNorm) - timeToMinutes(startTimeNorm);
+    const startMin = timeToMinutes(startTimeNorm);
+    let endMin = timeToMinutes(endTimeNorm);
+    if (endMin === 0 && startMin > 0) {
+      endMin = 24 * 60;
+    }
+    const actualDuration = endMin - startMin;
     if (actualDuration <= 0) {
       return NextResponse.json(
         { error: "Invalid time slot range." },
