@@ -169,3 +169,12 @@ export interface CourtAvailabilitySlot {
   end_time: string;
   status: ReservationStatus;
 }
+
+export interface SlotHold {
+  court_id: string;
+  reservation_date?: string;
+  start_time: string;
+  end_time: string;
+  session_id: string;
+  expires_at: string;
+}
