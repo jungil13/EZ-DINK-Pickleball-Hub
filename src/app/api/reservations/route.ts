@@ -310,6 +310,14 @@ export async function POST(request: NextRequest) {
         .eq("id", rpcResult.payment_id);
     }
 
+    // Release any temporary slot hold now that the reservation is submitted
+    await adminClient
+      .from("slot_holds")
+      .delete()
+      .eq("court_id", data.courtId)
+      .eq("reservation_date", data.reservationDate)
+      .eq("start_time", startTimeNorm);
+
     // Send emails (non-blocking for user response)
     const emailEnabled = siteSettings?.email_notifications_enabled !== false;
     let customerEmailResult: {
