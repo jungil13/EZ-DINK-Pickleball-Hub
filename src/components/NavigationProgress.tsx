@@ -24,8 +24,11 @@ function NavigationProgressInner() {
       const href = anchor.getAttribute("href");
       if (
         !href ||
+        anchor.hasAttribute("download") ||
         href.startsWith("#") ||
         href.startsWith("http") ||
+        href.startsWith("blob:") ||
+        href.startsWith("data:") ||
         href.startsWith("tel:") ||
         href.startsWith("mailto:") ||
         anchor.target === "_blank"
