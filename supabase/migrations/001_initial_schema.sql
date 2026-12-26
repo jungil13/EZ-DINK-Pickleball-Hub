@@ -622,20 +622,21 @@ WHERE NOT EXISTS (SELECT 1 FROM public.courts);
 
 INSERT INTO public.operating_hours (day_of_week, day_name, is_open, open_time, close_time, slot_interval_minutes, default_duration_minutes)
 VALUES
-  (0, 'Sunday', true, '06:00:00', '22:00:00', 60, 60),
+  (0, 'Sunday', true, '06:00:00', '24:00:00', 60, 60),
   (1, 'Monday', true, '06:00:00', '22:00:00', 60, 60),
   (2, 'Tuesday', true, '06:00:00', '22:00:00', 60, 60),
   (3, 'Wednesday', true, '06:00:00', '22:00:00', 60, 60),
   (4, 'Thursday', true, '06:00:00', '22:00:00', 60, 60),
-  (5, 'Friday', true, '06:00:00', '22:00:00', 60, 60),
-  (6, 'Saturday', true, '06:00:00', '22:00:00', 60, 60)
+  (5, 'Friday', true, '06:00:00', '24:00:00', 60, 60),
+  (6, 'Saturday', true, '06:00:00', '24:00:00', 60, 60)
 ON CONFLICT (day_of_week) DO NOTHING;
 
-INSERT INTO public.pricing_rules (name, rule_type, hourly_rate, is_active)
+INSERT INTO public.pricing_rules (name, rule_type, hourly_rate, start_time, end_time, is_active)
 SELECT * FROM (VALUES
-  ('Standard Weekday Rate', 'weekday', 350.00, true),
-  ('Weekend & Holiday Rate', 'weekend', 450.00, true)
-) AS v(name, rule_type, hourly_rate, is_active)
+  ('Standard Weekday Rate (6AM-5PM)', 'weekday', 400.00, NULL::TIME, NULL::TIME, true),
+  ('Standard Weekend Rate (6AM-5PM)', 'weekend', 400.00, NULL::TIME, NULL::TIME, true),
+  ('Peak Evening Rate (5PM Onwards)', 'peak', 500.00, '17:00:00'::TIME, '24:00:00'::TIME, true)
+) AS v(name, rule_type, hourly_rate, start_time, end_time, is_active)
 WHERE NOT EXISTS (SELECT 1 FROM public.pricing_rules);
 
 INSERT INTO public.payment_settings (provider_name, account_name, account_number, is_enabled)

@@ -27,6 +27,11 @@ interface SendReservationEmailParams {
 function buildEmailHtml(params: SendReservationEmailParams): {
   subject: string;
   html: string;
+  heading: string;
+  badge: string;
+  intro: string;
+  timeRange: string;
+  amountStr: string;
 } {
   const timeRange = `${formatTime12h(params.startTime)} - ${formatTime12h(
     params.endTime
@@ -156,19 +161,155 @@ function buildEmailHtml(params: SendReservationEmailParams): {
     </body>
   </html>`;
 
-  return { subject: meta.subject, html };
+  return {
+    subject: meta.subject,
+    html,
+    heading: meta.heading,
+    badge: meta.badge,
+    intro: meta.intro,
+    timeRange,
+    amountStr,
+  };
 }
 
 export async function sendReservationEmail(
   params: SendReservationEmailParams
 ): Promise<{ sent: boolean; provider?: string; error?: string }> {
-  const { subject, html } = buildEmailHtml(params);
+  const { subject, html, heading, badge, intro, timeRange, amountStr } =
+    buildEmailHtml(params);
   const configuredFrom =
     process.env.EMAIL_FROM ||
     "EZ DINK Pickleball Hub <onboarding@resend.dev>";
 
-  // Option A: Resend
-  if (process.env.RESEND_API_KEY) {
+  const hasEmailJs = Boolean(
+    process.env.EMAILJS_SERVICE_ID &&
+      process.env.EMAILJS_TEMPLATE_ID &&
+      process.env.EMAILJS_PUBLIC_KEY
+  );
+  const hasResend = Boolean(process.env.RESEND_API_KEY);
+  const hasSmtp = Boolean(
+    process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
+  );
+  const hasFormSubmit = process.env.FORMSUBMIT_ENABLED === "true";
+
+  // Option A: FormSubmit (https://formsubmit.co AJAX endpoint)
+  if (hasFormSubmit) {
+    try {
+      const targetEmail = params.to.trim().toLowerCase();
+      const res = await fetch(
+        `https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            _subject: subject,
+            _template: "table",
+            _captcha: "false",
+            Status: badge,
+            Heading: heading,
+            Message: intro,
+            "Reference Code": params.referenceCode,
+            Customer: params.customerName,
+            Court: params.courtName,
+            Date: params.reservationDate,
+            Time: timeRange,
+            "Total Amount": amountStr,
+            ...(params.reason ? { Note: params.reason } : {}),
+          }),
+        }
+      );
+
+      const text = await res.text();
+      let data: { success?: string | boolean; message?: string } = {};
+      try {
+        data = JSON.parse(text);
+      } catch {
+        // Non-JSON response
+      }
+
+      const ok =
+        res.ok && (data.success === "true" || data.success === true);
+
+      if (!ok) {
+        const errMsg =
+          data.message || text || `FormSubmit error (${res.status})`;
+        console.error("FormSubmit API error:", res.status, errMsg);
+        if (!hasEmailJs && !hasResend && !hasSmtp) {
+          return { sent: false, provider: "formsubmit", error: errMsg };
+        }
+      } else {
+        return { sent: true, provider: "formsubmit" };
+      }
+    } catch (err) {
+      console.error("FormSubmit email error:", err);
+      if (!hasEmailJs && !hasResend && !hasSmtp) {
+        return { sent: false, provider: "formsubmit", error: String(err) };
+      }
+    }
+  }
+
+  // Option B: EmailJS (server-side REST API, no extra packages needed)
+  if (hasEmailJs) {
+    try {
+      const payload: Record<string, unknown> = {
+        service_id: process.env.EMAILJS_SERVICE_ID,
+        template_id: process.env.EMAILJS_TEMPLATE_ID,
+        user_id: process.env.EMAILJS_PUBLIC_KEY,
+        template_params: {
+          to_email: params.to,
+          to_name: params.customerName,
+          subject,
+          heading,
+          badge,
+          intro,
+          reference_code: params.referenceCode,
+          court_name: params.courtName,
+          reservation_date: params.reservationDate,
+          time_range: timeRange,
+          total_amount: amountStr,
+          reason: params.reason || "",
+          message_html: html,
+        },
+      };
+
+      if (process.env.EMAILJS_PRIVATE_KEY) {
+        payload.accessToken = process.env.EMAILJS_PRIVATE_KEY;
+      }
+
+      const res = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        console.error("EmailJS API error:", res.status, errText);
+        if (!hasResend && !hasSmtp) {
+          return {
+            sent: false,
+            provider: "emailjs",
+            error: errText || `EmailJS error (${res.status})`,
+          };
+        }
+      } else {
+        return { sent: true, provider: "emailjs" };
+      }
+    } catch (err) {
+      console.error("EmailJS email error:", err);
+      if (!hasResend && !hasSmtp) {
+        return { sent: false, provider: "emailjs", error: String(err) };
+      }
+    }
+  }
+
+  // Option B: Resend
+  if (hasResend) {
     try {
       const resend = new Resend(process.env.RESEND_API_KEY);
       let { error } = await resend.emails.send({
@@ -222,8 +363,8 @@ export async function sendReservationEmail(
     }
   }
 
-  // Option B: SMTP (Nodemailer)
-  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+  // Option C: SMTP (Nodemailer)
+  if (hasSmtp) {
     try {
       const transporter = nodemailer.createTransport({
         host: process.env.SMTP_HOST,

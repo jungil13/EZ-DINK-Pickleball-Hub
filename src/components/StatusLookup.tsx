@@ -84,7 +84,7 @@ export default function StatusLookup() {
     <section
       id="check-status"
       data-aos="fade-up"
-      className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-20"
+      className="scroll-mt-24 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-20"
     >
       <div className="glass-card rounded-3xl p-6 sm:p-10 transition-all duration-300">
         <div className="text-center mb-8">

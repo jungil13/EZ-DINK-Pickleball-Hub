@@ -20,7 +20,8 @@ export default function Navbar() {
 
   const navLinks = [
     { href: "/", label: "RESERVATION" },
-    { href: "/schedules", label: "SCHEDULES" },
+    { href: "/#reserve", label: "SCHEDULES" },
+    { href: "/#check-status", label: "CHECK BOOKING STATUS" },
     { href: "/facilities", label: "FACILITIES" },
   ];
 
@@ -60,14 +61,14 @@ export default function Navbar() {
             </Link>
 
             {/* Center: Clean Uppercase Navigation */}
-            <nav className="hidden md:flex items-center gap-10">
+            <nav className="hidden md:flex items-center gap-6 lg:gap-9">
               {navLinks.map((link) => {
                 const isActive = pathname === link.href;
                 return (
                   <Link
                     key={link.href}
                     href={link.href}
-                    className={`text-xs font-bold tracking-[0.18em] uppercase transition-all duration-200 py-1 ${
+                    className={`text-xs font-bold tracking-[0.16em] uppercase whitespace-nowrap transition-all duration-200 py-1 ${
                       isActive
                         ? "text-[#1D4ED8] border-b-2 border-[#1D4ED8]"
                         : "text-slate-600 hover:text-[#0F2557]"
