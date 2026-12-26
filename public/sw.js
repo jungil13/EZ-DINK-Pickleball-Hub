@@ -1,7 +1,10 @@
-const CACHE_NAME = "ez-dink-pwa-v1";
+const CACHE_NAME = "ez-dink-pwa-v2";
 const STATIC_ASSETS = [
+  "/icons/favicon-64x64.png",
   "/icons/icon-192x192.png",
+  "/icons/icon-192x192-maskable.png",
   "/icons/icon-512x512.png",
+  "/icons/icon-512x512-maskable.png",
   "/images/ez-dink-logo.jpg",
 ];
 

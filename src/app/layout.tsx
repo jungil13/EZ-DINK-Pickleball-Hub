@@ -38,10 +38,12 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
+      { url: "/icons/favicon-64x64.png", sizes: "64x64", type: "image/png" },
       { url: "/icons/icon-192x192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512x512.png", sizes: "512x512", type: "image/png" },
     ],
-    apple: "/icons/icon-192x192.png",
+    shortcut: "/icons/favicon-64x64.png",
+    apple: "/icons/icon-192x192-maskable.png",
   },
   openGraph: {
     title: "EZ DINK Pickleball Hub | Let's Play. Let's Dink.",

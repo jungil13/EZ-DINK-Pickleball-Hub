@@ -141,9 +141,9 @@ export default function PwaInstallPrompt() {
         </button>
 
         <div className="flex items-start gap-3.5 pr-6">
-          <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-slate-200 shrink-0 shadow-xs bg-[#0F2557]">
+          <div className="relative w-12 h-12 rounded-full overflow-hidden border border-slate-200 shrink-0 shadow-xs bg-[#0F2557]">
             <Image
-              src="/icons/icon-192x192.png"
+              src="/icons/icon-192x192-maskable.png"
               alt="EZ DINK App Icon"
               fill
               className="object-cover"
