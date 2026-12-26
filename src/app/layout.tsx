@@ -1,8 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans, Outfit } from "next/font/google";
 import "./globals.css";
 import AosProvider from "@/components/AosProvider";
 import NavigationProgress from "@/components/NavigationProgress";
+import PwaInstallPrompt from "@/components/PwaInstallPrompt";
 
 const plusJakarta = Plus_Jakarta_Sans({
   variable: "--font-plus-jakarta",
@@ -18,6 +19,10 @@ const outfit = Outfit({
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 
+export const viewport: Viewport = {
+  themeColor: "#0F2557",
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
@@ -26,8 +31,17 @@ export const metadata: Metadata = {
   },
   description:
     "Reserve your pickleball court in seconds at EZ DINK Pickleball Hub in Bulacao, Cebu City. Let's Play. Let's Dink.",
+  appleWebApp: {
+    capable: true,
+    title: "EZ DINK",
+    statusBarStyle: "default",
+  },
   icons: {
-    apple: "/images/ez-dink-logo.jpg",
+    icon: [
+      { url: "/icons/icon-192x192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512x512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: "/icons/icon-192x192.png",
   },
   openGraph: {
     title: "EZ DINK Pickleball Hub | Let's Play. Let's Dink.",
@@ -67,6 +81,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-[#F8FAFC] text-[#0F172A]">
         <NavigationProgress />
         <AosProvider>{children}</AosProvider>
+        <PwaInstallPrompt />
       </body>
     </html>
   );
