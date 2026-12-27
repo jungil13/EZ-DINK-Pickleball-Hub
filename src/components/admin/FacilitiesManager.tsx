@@ -11,6 +11,10 @@ import {
   Image as ImageIcon,
   Video as VideoIcon,
   Save,
+  Pencil,
+  X,
+  Check,
+  Loader2,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type {
@@ -52,6 +56,17 @@ export default function FacilitiesManager({
   const [vidFile, setVidFile] = useState<File | null>(null);
   const [thumbUrl, setThumbUrl] = useState("");
   const [uploadingVideo, setUploadingVideo] = useState(false);
+
+  // Saved image feedback & replace-image modal
+  const [savedImageId, setSavedImageId] = useState<string | null>(null);
+  const [editingImage, setEditingImage] = useState<FacilityImage | null>(null);
+  const [editImgFile, setEditImgFile] = useState<File | null>(null);
+  const [savingImgEdit, setSavingImgEdit] = useState(false);
+
+  // Edit video modal
+  const [editingVideo, setEditingVideo] = useState<FacilityVideo | null>(null);
+  const [editVidFile, setEditVidFile] = useState<File | null>(null);
+  const [savingVidEdit, setSavingVidEdit] = useState(false);
 
   async function handleImageUpload(e: React.FormEvent) {
     e.preventDefault();
@@ -101,7 +116,7 @@ export default function FacilitiesManager({
     setUploadingImages(false);
   }
 
-  async function updateImage(img: FacilityImage) {
+  async function updateImage(img: FacilityImage, showFeedback = false) {
     const supabase = createClient();
     await supabase
       .from("facility_images")
@@ -114,6 +129,69 @@ export default function FacilitiesManager({
         is_published: img.is_published,
       })
       .eq("id", img.id);
+
+    if (showFeedback) {
+      setSavedImageId(img.id);
+      setTimeout(() => setSavedImageId(null), 2000);
+    }
+  }
+
+  async function saveImageModal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingImage) return;
+    setSavingImgEdit(true);
+    const supabase = createClient();
+
+    let nextImageUrl = editingImage.image_url;
+    let nextStoragePath = editingImage.storage_path;
+
+    if (editImgFile) {
+      const ext = editImgFile.name.split(".").pop() || "jpg";
+      const newPath = `images/${Date.now()}-edit.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from("facility-media")
+        .upload(newPath, editImgFile);
+
+      if (!upErr) {
+        if (editingImage.storage_path) {
+          await supabase.storage
+            .from("facility-media")
+            .remove([editingImage.storage_path]);
+        }
+        const { data: pub } = supabase.storage
+          .from("facility-media")
+          .getPublicUrl(newPath);
+        nextImageUrl = pub.publicUrl;
+        nextStoragePath = newPath;
+      }
+    }
+
+    const updatedPayload = {
+      title: editingImage.title.trim() || "Untitled",
+      description: editingImage.description,
+      category: editingImage.category,
+      display_order: editingImage.display_order,
+      image_url: nextImageUrl,
+      storage_path: nextStoragePath,
+      is_featured: editingImage.is_featured,
+      is_published: editingImage.is_published,
+    };
+
+    const { data } = await supabase
+      .from("facility_images")
+      .update(updatedPayload)
+      .eq("id", editingImage.id)
+      .select()
+      .single();
+
+    if (data) {
+      setImages((prev) =>
+        prev.map((x) => (x.id === editingImage.id ? (data as FacilityImage) : x))
+      );
+    }
+    setSavingImgEdit(false);
+    setEditImgFile(null);
+    setEditingImage(null);
   }
 
   async function deleteImage(img: FacilityImage) {
@@ -185,11 +263,69 @@ export default function FacilitiesManager({
       .update({
         title: vid.title,
         description: vid.description,
+        video_url: vid.video_url,
+        thumbnail_url: vid.thumbnail_url,
         category: vid.category,
         display_order: vid.display_order,
         is_published: vid.is_published,
       })
       .eq("id", vid.id);
+  }
+
+  async function saveVideoModal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingVideo || !editingVideo.title.trim()) return;
+    setSavingVidEdit(true);
+    const supabase = createClient();
+
+    let nextVideoUrl = editingVideo.video_url.trim();
+    let nextStoragePath = editingVideo.storage_path;
+
+    if (editVidFile) {
+      const ext = editVidFile.name.split(".").pop() || "mp4";
+      const newPath = `videos/${Date.now()}-edit.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from("facility-media")
+        .upload(newPath, editVidFile);
+
+      if (!upErr) {
+        if (editingVideo.storage_path) {
+          await supabase.storage
+            .from("facility-media")
+            .remove([editingVideo.storage_path]);
+        }
+        const { data: pub } = supabase.storage
+          .from("facility-media")
+          .getPublicUrl(newPath);
+        nextVideoUrl = pub.publicUrl;
+        nextStoragePath = newPath;
+      }
+    }
+
+    const { data } = await supabase
+      .from("facility_videos")
+      .update({
+        title: editingVideo.title.trim(),
+        description: editingVideo.description,
+        video_url: nextVideoUrl,
+        storage_path: nextStoragePath,
+        thumbnail_url: editingVideo.thumbnail_url.trim(),
+        category: editingVideo.category,
+        display_order: editingVideo.display_order,
+        is_published: editingVideo.is_published,
+      })
+      .eq("id", editingVideo.id)
+      .select()
+      .single();
+
+    if (data) {
+      setVideos((prev) =>
+        prev.map((v) => (v.id === editingVideo.id ? (data as FacilityVideo) : v))
+      );
+    }
+    setSavingVidEdit(false);
+    setEditVidFile(null);
+    setEditingVideo(null);
   }
 
   async function deleteVideo(vid: FacilityVideo) {
@@ -413,11 +549,31 @@ export default function FacilitiesManager({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => updateImage(img)}
+                    title="Edit image details or replace photo"
+                    onClick={() => {
+                      setEditImgFile(null);
+                      setEditingImage(img);
+                    }}
+                    className="p-1.5 rounded-lg border border-stone-200 hover:bg-blue-50 text-[#1D4ED8]"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateImage(img, true)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#163020] text-white text-xs font-bold"
                   >
-                    <Save className="w-3.5 h-3.5" />
-                    Save
+                    {savedImageId === img.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        Saved
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-3.5 h-3.5" />
+                        Save
+                      </>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -534,6 +690,17 @@ export default function FacilitiesManager({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  title="Edit Video"
+                  onClick={() => {
+                    setEditVidFile(null);
+                    setEditingVideo(vid);
+                  }}
+                  className="p-1.5 rounded-lg border border-stone-200 hover:bg-blue-50 text-[#1D4ED8]"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     const next = { ...vid, is_published: !vid.is_published };
                     setVideos((prev) =>
@@ -561,6 +728,332 @@ export default function FacilitiesManager({
           ))}
         </div>
       </section>
+
+      {/* Edit Image Modal */}
+      {editingImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Facility Image"
+          onClick={() => !savingImgEdit && setEditingImage(null)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={saveImageModal}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 pb-4">
+              <h2 className="text-xl font-extrabold text-[#163020]">
+                Edit Image
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingImage(null)}
+                className="p-1.5 rounded-xl hover:bg-stone-100 text-stone-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Title
+              </label>
+              <input
+                type="text"
+                required
+                value={editingImage.title}
+                onChange={(e) =>
+                  setEditingImage((p) =>
+                    p ? { ...p, title: e.target.value } : p
+                  )
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Caption / Description
+              </label>
+              <textarea
+                rows={2}
+                value={editingImage.description}
+                onChange={(e) =>
+                  setEditingImage((p) =>
+                    p ? { ...p, description: e.target.value } : p
+                  )
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">
+                  Category
+                </label>
+                <select
+                  value={editingImage.category}
+                  onChange={(e) =>
+                    setEditingImage((p) =>
+                      p
+                        ? {
+                            ...p,
+                            category: e.target.value as FacilityCategory,
+                          }
+                        : p
+                    )
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white text-sm"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">
+                  Display Order
+                </label>
+                <input
+                  type="number"
+                  value={editingImage.display_order}
+                  onChange={(e) =>
+                    setEditingImage((p) =>
+                      p ? { ...p, display_order: Number(e.target.value) } : p
+                    )
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Replace Photo (optional)
+              </label>
+              <label className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-stone-50 border border-stone-300 hover:border-[#15803D] text-xs font-bold cursor-pointer">
+                <Upload className="w-4 h-4 text-[#15803D]" />
+                {editImgFile ? editImgFile.name : "Choose new image file..."}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) =>
+                    setEditImgFile(e.target.files?.[0] ?? null)
+                  }
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div className="pt-4 border-t border-stone-200 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                disabled={savingImgEdit}
+                onClick={() => setEditingImage(null)}
+                className="px-4 py-2.5 rounded-xl border border-stone-300 hover:bg-stone-50 text-sm font-bold text-stone-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingImgEdit}
+                className="inline-flex items-center gap-2 bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white font-bold px-5 py-2.5 rounded-xl text-sm"
+              >
+                {savingImgEdit ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Video Modal */}
+      {editingVideo && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Facility Video"
+          onClick={() => !savingVidEdit && setEditingVideo(null)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={saveVideoModal}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 pb-4">
+              <h2 className="text-xl font-extrabold text-[#163020]">
+                Edit Video
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingVideo(null)}
+                className="p-1.5 rounded-xl hover:bg-stone-100 text-stone-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Video Title
+              </label>
+              <input
+                type="text"
+                required
+                value={editingVideo.title}
+                onChange={(e) =>
+                  setEditingVideo((p) =>
+                    p ? { ...p, title: e.target.value } : p
+                  )
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Description
+              </label>
+              <textarea
+                rows={2}
+                value={editingVideo.description}
+                onChange={(e) =>
+                  setEditingVideo((p) =>
+                    p ? { ...p, description: e.target.value } : p
+                  )
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">
+                  Category
+                </label>
+                <select
+                  value={editingVideo.category}
+                  onChange={(e) =>
+                    setEditingVideo((p) =>
+                      p
+                        ? {
+                            ...p,
+                            category: e.target.value as FacilityCategory,
+                          }
+                        : p
+                    )
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white text-sm"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">
+                  Display Order
+                </label>
+                <input
+                  type="number"
+                  value={editingVideo.display_order}
+                  onChange={(e) =>
+                    setEditingVideo((p) =>
+                      p ? { ...p, display_order: Number(e.target.value) } : p
+                    )
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Video URL
+              </label>
+              <input
+                type="url"
+                value={editingVideo.video_url}
+                onChange={(e) =>
+                  setEditingVideo((p) =>
+                    p ? { ...p, video_url: e.target.value } : p
+                  )
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Thumbnail URL (optional)
+              </label>
+              <input
+                type="url"
+                value={editingVideo.thumbnail_url}
+                onChange={(e) =>
+                  setEditingVideo((p) =>
+                    p ? { ...p, thumbnail_url: e.target.value } : p
+                  )
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Or Replace Video File (optional)
+              </label>
+              <label className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-stone-50 border border-stone-300 hover:border-[#15803D] text-xs font-bold cursor-pointer">
+                <Upload className="w-4 h-4 text-[#15803D]" />
+                {editVidFile ? editVidFile.name : "Choose new video file..."}
+                <input
+                  type="file"
+                  accept="video/mp4,video/webm"
+                  onChange={(e) =>
+                    setEditVidFile(e.target.files?.[0] ?? null)
+                  }
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div className="pt-4 border-t border-stone-200 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                disabled={savingVidEdit}
+                onClick={() => setEditingVideo(null)}
+                className="px-4 py-2.5 rounded-xl border border-stone-300 hover:bg-stone-50 text-sm font-bold text-stone-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingVidEdit}
+                className="inline-flex items-center gap-2 bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white font-bold px-5 py-2.5 rounded-xl text-sm"
+              >
+                {savingVidEdit ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

@@ -601,6 +601,11 @@ export default function ReservationClient({
     }
 
     setStep("review");
+    requestAnimationFrame(() => {
+      document
+        .getElementById("reserve")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   }
 
   const totalAmount = useMemo(

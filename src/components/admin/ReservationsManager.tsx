@@ -19,8 +19,18 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
-import { formatTime12h, formatCurrency } from "@/lib/pricing";
-import type { Court, Reservation } from "@/types/database";
+import {
+  formatTime12h,
+  formatCurrency,
+  minutesToTime,
+  timeToMinutes,
+} from "@/lib/pricing";
+import type {
+  BlockedSlot,
+  Court,
+  OperatingHour,
+  Reservation,
+} from "@/types/database";
 
 function formatDisplayRef(code: string): string {
   return code.replace(/-\d+$/, "");
@@ -29,12 +39,21 @@ function formatDisplayRef(code: string): string {
 export default function ReservationsManager({
   initialReservations,
   courts,
+  initialOperatingHours = [],
+  initialBlockedSlots = [],
 }: {
   initialReservations: Reservation[];
   courts: Court[];
+  initialOperatingHours?: OperatingHour[];
+  initialBlockedSlots?: BlockedSlot[];
 }) {
   const [reservations, setReservations] =
     useState<Reservation[]>(initialReservations);
+  const [operatingHours, setOperatingHours] = useState<OperatingHour[]>(
+    initialOperatingHours
+  );
+  const [blockedSlots, setBlockedSlots] =
+    useState<BlockedSlot[]>(initialBlockedSlots);
   const [search, setSearch] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -129,6 +148,28 @@ export default function ReservationsManager({
         { event: "*", schema: "public", table: "payments" },
         () => {
           fetchLatestReservations();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "blocked_slots" },
+        async () => {
+          const { data } = await supabase
+            .from("blocked_slots")
+            .select("*")
+            .order("blocked_date", { ascending: false });
+          if (data) setBlockedSlots(data as BlockedSlot[]);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "operating_hours" },
+        async () => {
+          const { data } = await supabase
+            .from("operating_hours")
+            .select("*")
+            .order("day_of_week");
+          if (data) setOperatingHours(data as OperatingHour[]);
         }
       )
       .subscribe();
@@ -807,90 +848,232 @@ export default function ReservationsManager({
             </div>
           </div>
 
-          {/* Selected Day Bookings Detail List */}
-          <div className="bg-white rounded-2xl border border-stone-200 shadow-xs p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-base font-extrabold text-[#0F2557]">
-                Bookings for{" "}
-                {new Date(`${selectedDayStr}T00:00:00`).toLocaleDateString(
-                  "en-US",
-                  {
-                    weekday: "long",
-                    month: "long",
-                    day: "numeric",
-                    year: "numeric",
-                  }
-                )}
-              </h3>
+          {/* Selected Day Bookings - Time x Courts Grid (matches customer view) */}
+          <div className="bg-white rounded-2xl border border-stone-200 shadow-xs p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-stone-100">
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-[#0F2557]">
+                  Bookings for{" "}
+                  {new Date(`${selectedDayStr}T00:00:00`).toLocaleDateString(
+                    "en-US",
+                    {
+                      weekday: "long",
+                      month: "long",
+                      day: "numeric",
+                      year: "numeric",
+                    }
+                  )}
+                </h3>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Click any booked slot to review payment or manage the
+                  reservation.
+                </p>
+              </div>
               <span className="text-xs font-bold text-stone-500">
                 {selectedDayReservations.length}{" "}
-                {selectedDayReservations.length === 1 ? "booking" : "bookings"}
+                {selectedDayReservations.length === 1 ? "slot" : "slots"} booked
               </span>
             </div>
 
-            {selectedDayReservations.length === 0 ? (
-              <p className="text-sm text-stone-500 py-4 text-center">
-                No reservations for this date.
-              </p>
-            ) : (
-              <div className="divide-y divide-stone-100">
-                {selectedDayReservations.map((r) => (
-                  <div
-                    key={r.id}
-                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-extrabold text-[#163020]">
-                          {formatDisplayRef(r.reference_code)}
-                        </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                            r.status === "confirmed"
-                              ? "bg-green-100 text-[#15803D]"
-                              : r.status === "pending_verification"
-                              ? "bg-amber-100 text-amber-800"
-                              : r.status === "rejected"
-                              ? "bg-red-100 text-red-700"
-                              : "bg-stone-200 text-stone-700"
-                          }`}
-                        >
-                          {r.status.replace("_", " ")}
-                        </span>
-                      </div>
-                      <p className="text-stone-700 font-semibold mt-0.5">
-                        {formatTime12h(r.start_time)} –{" "}
-                        {formatTime12h(r.end_time)} •{" "}
-                        {r.courts?.name || "Court"} • {r.customer_name}
-                      </p>
-                    </div>
+            {(() => {
+              const dayObj = new Date(`${selectedDayStr}T00:00:00`);
+              const dow = dayObj.getDay();
+              const dayConfig = operatingHours.find(
+                (oh) => oh.day_of_week === dow
+              );
 
-                    <div className="flex items-center gap-2">
-                      <span className="font-extrabold text-[#0F2557]">
-                        {formatCurrency(r.total_amount)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void openDetails(r)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-[#15803D] hover:text-white font-semibold text-xs transition-colors"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        Review
-                      </button>
-                      <button
-                        type="button"
-                        title="Move to Trash"
-                        disabled={Boolean(busyAction)}
-                        onClick={() => setTrashConfirmTarget(r)}
-                        className="p-1.5 rounded-lg bg-stone-100 hover:bg-red-100 text-stone-500 hover:text-red-600 transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+              if (dayConfig && !dayConfig.is_open) {
+                return (
+                  <div className="mt-4 py-10 text-center text-stone-500 bg-stone-50 rounded-2xl text-sm font-semibold">
+                    Closed on this day according to Operating Hours.
                   </div>
-                ))}
-              </div>
-            )}
+                );
+              }
+
+              const isExtendedDay = dow === 0 || dow === 5 || dow === 6;
+              const openMin = dayConfig
+                ? timeToMinutes(dayConfig.open_time)
+                : 6 * 60;
+              let closeMin = dayConfig
+                ? timeToMinutes(dayConfig.close_time)
+                : (isExtendedDay ? 24 : 22) * 60;
+              if (closeMin <= openMin) {
+                closeMin += 24 * 60;
+              }
+              const interval = dayConfig?.slot_interval_minutes || 60;
+              const duration = dayConfig?.default_duration_minutes || 60;
+
+              const activeCourts = courts
+                .filter((c) => c.is_active)
+                .slice(0, 2);
+
+              const dayBlocks = blockedSlots.filter(
+                (b) => b.blocked_date === selectedDayStr
+              );
+              const now = new Date();
+              const isPastDate = selectedDayStr < todayStr;
+              const isSelectedToday = selectedDayStr === todayStr;
+              const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+              const timeRows: Array<{
+                startMin: number;
+                endMin: number;
+                startTime: string;
+                endTime: string;
+                shortLabel: string;
+              }> = [];
+              for (
+                let start = openMin;
+                start + duration <= closeMin;
+                start += interval
+              ) {
+                const end = start + duration;
+                const startTime = minutesToTime(start);
+                const endTime = minutesToTime(end);
+                const shortLabel = `${formatTime12h(startTime)
+                  .replace(" AM", "")
+                  .replace(" PM", "")} – ${formatTime12h(endTime)}`;
+                timeRows.push({
+                  startMin: start,
+                  endMin: end,
+                  startTime,
+                  endTime,
+                  shortLabel,
+                });
+              }
+
+              return (
+                <div className="mt-4">
+                  {/* Column Headers */}
+                  <div className="grid grid-cols-12 gap-2 sm:gap-3 pb-3 border-b border-stone-100 items-center text-center">
+                    <div className="col-span-4 text-[10px] sm:text-[11px] font-bold tracking-wider text-stone-400 uppercase">
+                      TIME
+                    </div>
+                    {activeCourts.map((court) => (
+                      <div key={court.id} className="col-span-4">
+                        <div className="text-[11px] sm:text-sm font-black text-[#0F2557] uppercase tracking-tight">
+                          {court.name}
+                        </div>
+                        <div className="text-[9px] sm:text-[10px] font-bold tracking-widest text-stone-400 uppercase">
+                          {court.is_indoor ? "INDOOR" : "COVERED"}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Time Rows */}
+                  <div className="divide-y divide-stone-100">
+                    {timeRows.map((row) => (
+                      <div
+                        key={row.startTime}
+                        className="grid grid-cols-12 gap-2 sm:gap-3 py-2 items-center"
+                      >
+                        <div className="col-span-4 text-[11px] sm:text-sm font-semibold text-stone-600 text-center leading-tight">
+                          {row.shortLabel}
+                        </div>
+
+                        {activeCourts.map((court) => {
+                          const match = selectedDayReservations.find((r) => {
+                            if (r.court_id !== court.id) return false;
+                            const rStart = timeToMinutes(r.start_time);
+                            let rEnd = timeToMinutes(r.end_time);
+                            if (rEnd <= rStart) rEnd += 24 * 60;
+                            return rStart < row.endMin && rEnd > row.startMin;
+                          });
+
+                          if (match) {
+                            const statusStyles =
+                              match.status === "confirmed"
+                                ? "bg-green-100 hover:bg-green-200/80 text-[#15803D] border-green-300"
+                                : match.status === "pending_verification"
+                                ? "bg-amber-100 hover:bg-amber-200/80 text-amber-800 border-amber-300"
+                                : match.status === "rejected"
+                                ? "bg-red-100 hover:bg-red-200/80 text-red-700 border-red-300"
+                                : "bg-stone-200 hover:bg-stone-300 text-stone-700 border-stone-300";
+
+                            return (
+                              <button
+                                key={court.id}
+                                type="button"
+                                onClick={() => void openDetails(match)}
+                                title={`${formatDisplayRef(match.reference_code)} • ${match.customer_name} (${match.status.replace("_", " ")})`}
+                                className={`col-span-4 h-12 px-2 rounded-xl border text-center transition-colors flex flex-col items-center justify-center leading-tight ${statusStyles}`}
+                              >
+                                <span className="text-[11px] sm:text-xs font-extrabold truncate max-w-full">
+                                  {match.customer_name.split(" ")[0]} •{" "}
+                                  {formatDisplayRef(match.reference_code)}
+                                </span>
+                                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider opacity-85">
+                                  {match.status === "pending_verification"
+                                    ? "Pending"
+                                    : match.status}
+                                </span>
+                              </button>
+                            );
+                          }
+
+                          const blocked = dayBlocks.find((b) => {
+                            if (b.court_id !== null && b.court_id !== court.id)
+                              return false;
+                            if (!b.start_time || !b.end_time) return true;
+                            const bStart = timeToMinutes(b.start_time);
+                            let bEnd = timeToMinutes(b.end_time);
+                            if (bEnd <= bStart) bEnd += 24 * 60;
+                            return bStart < row.endMin && bEnd > row.startMin;
+                          });
+
+                          if (blocked) {
+                            return (
+                              <div
+                                key={court.id}
+                                title={blocked.reason || "Blocked"}
+                                className="col-span-4 h-12 px-2 rounded-xl bg-slate-200/80 border border-slate-300 flex flex-col items-center justify-center text-slate-600 leading-tight"
+                              >
+                                <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider">
+                                  BLOCKED
+                                </span>
+                                {blocked.reason && (
+                                  <span className="text-[9px] font-semibold truncate max-w-full opacity-80">
+                                    {blocked.reason}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          if (
+                            isPastDate ||
+                            (isSelectedToday &&
+                              row.startMin <= currentMinutes + 15)
+                          ) {
+                            return (
+                              <div
+                                key={court.id}
+                                title="Past time"
+                                className="col-span-4 h-12 px-2 rounded-xl bg-slate-100 border border-slate-200 flex flex-col items-center justify-center text-slate-400 leading-tight"
+                              >
+                                <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                                  BLOCKED
+                                </span>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div
+                              key={court.id}
+                              className="col-span-4 h-12 rounded-xl bg-stone-50 border border-stone-200/70 flex items-center justify-center text-[11px] font-semibold text-stone-400"
+                            >
+                              Open
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
