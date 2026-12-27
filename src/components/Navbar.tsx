@@ -19,11 +19,29 @@ export default function Navbar() {
   }, []);
 
   const navLinks = [
-    { href: "/", label: "RESERVATION" },
+    { href: "/#reserve", label: "RESERVATION" },
     { href: "/#reserve", label: "SCHEDULES" },
     { href: "/#check-status", label: "CHECK BOOKING STATUS" },
     { href: "/facilities", label: "FACILITIES" },
   ];
+
+  function handleNavClick(
+    e: React.MouseEvent<HTMLAnchorElement>,
+    href: string,
+    closeMobile?: boolean
+  ) {
+    if (closeMobile) setMobileOpen(false);
+
+    if (pathname === "/" && href.startsWith("/#")) {
+      const targetId = href.slice(2);
+      const targetEl = document.getElementById(targetId);
+      if (targetEl) {
+        e.preventDefault();
+        targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        window.history.replaceState(null, "", href);
+      }
+    }
+  }
 
   return (
     <>
@@ -63,11 +81,15 @@ export default function Navbar() {
             {/* Center: Clean Uppercase Navigation */}
             <nav className="hidden md:flex items-center gap-6 lg:gap-9">
               {navLinks.map((link) => {
-                const isActive = pathname === link.href;
+                const isActive =
+                  link.href === "/facilities"
+                    ? pathname === "/facilities"
+                    : link.label === "RESERVATION" && pathname === "/";
                 return (
                   <Link
-                    key={link.href}
+                    key={link.label}
                     href={link.href}
+                    onClick={(e) => handleNavClick(e, link.href)}
                     className={`text-xs font-bold tracking-[0.16em] uppercase whitespace-nowrap transition-all duration-200 py-1 ${
                       isActive
                         ? "text-[#1D4ED8] border-b-2 border-[#1D4ED8]"
@@ -84,6 +106,7 @@ export default function Navbar() {
             <div className="hidden md:flex items-center">
               <Link
                 href="/#reserve"
+                onClick={(e) => handleNavClick(e, "/#reserve")}
                 className="inline-flex items-center justify-center bg-[#0F2557] hover:bg-[#1D4ED8] text-white font-bold text-sm px-6 py-3 rounded-xl shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200"
               >
                 Book Now
@@ -110,12 +133,15 @@ export default function Navbar() {
         {mobileOpen && (
           <div className="md:hidden bg-white/90 backdrop-blur-xl border-b border-slate-200/70 px-4 pt-2 pb-5 space-y-2 shadow-xl">
             {navLinks.map((link) => {
-              const isActive = pathname === link.href;
+              const isActive =
+                link.href === "/facilities"
+                  ? pathname === "/facilities"
+                  : link.label === "RESERVATION" && pathname === "/";
               return (
                 <Link
-                  key={link.href}
+                  key={link.label}
                   href={link.href}
-                  onClick={() => setMobileOpen(false)}
+                  onClick={(e) => handleNavClick(e, link.href, true)}
                   className={`block px-4 py-3.5 rounded-xl text-sm font-bold tracking-[0.15em] uppercase transition-colors ${
                     isActive
                       ? "bg-blue-50 text-[#1D4ED8]"
@@ -128,7 +154,7 @@ export default function Navbar() {
             })}
             <Link
               href="/#reserve"
-              onClick={() => setMobileOpen(false)}
+              onClick={(e) => handleNavClick(e, "/#reserve", true)}
               className="flex items-center justify-center w-full bg-[#0F2557] hover:bg-[#1D4ED8] text-white font-bold text-base px-6 py-4 rounded-xl mt-2 transition-colors"
             >
               Book Now

@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Loader2,
   FileSpreadsheet,
+  Trash2,
 } from "lucide-react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { formatTime12h, formatCurrency } from "@/lib/pricing";
@@ -57,9 +58,28 @@ export default function ReservationsManager({
     }
   }, []);
 
-  // Live Realtime updates when new reservations or payments arrive
+  // Live Realtime updates + polling fallback when new reservations or payments arrive
   useEffect(() => {
-    if (!isSupabaseConfigured()) return;
+    const pollTimer = setInterval(() => {
+      fetchLatestReservations();
+    }, 10000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        fetchLatestReservations();
+      }
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    if (!isSupabaseConfigured()) {
+      return () => {
+        clearInterval(pollTimer);
+        window.removeEventListener("focus", handleVisibilityOrFocus);
+        document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      };
+    }
+
     const supabase = createClient();
 
     const channel = supabase
@@ -81,6 +101,9 @@ export default function ReservationsManager({
       .subscribe();
 
     return () => {
+      clearInterval(pollTimer);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       supabase.removeChannel(channel);
     };
   }, [fetchLatestReservations]);
@@ -131,9 +154,16 @@ export default function ReservationsManager({
   }
 
   async function runAction(
-    action: "confirm_payment" | "reject_payment" | "cancel" | "reschedule"
+    action:
+      | "confirm_payment"
+      | "reject_payment"
+      | "cancel"
+      | "reschedule"
+      | "move_to_trash",
+    targetReservation?: Reservation
   ) {
-    if (!selected) return;
+    const target = targetReservation || selected;
+    if (!target) return;
     setBusyAction(action);
     setFeedback("");
 
@@ -142,9 +172,9 @@ export default function ReservationsManager({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          reservationId: selected.id,
+          reservationId: target.id,
           action,
-          adminNotes: actionNotes,
+          adminNotes: targetReservation ? target.admin_notes : actionNotes,
           ...(action === "reschedule"
             ? { newDate, newStartTime, newEndTime, newCourtId }
             : {}),
@@ -153,10 +183,13 @@ export default function ReservationsManager({
       const json = await res.json();
       if (!res.ok) {
         setFeedback(json.error || "Action failed.");
+      } else if (action === "move_to_trash") {
+        setReservations((prev) => prev.filter((item) => item.id !== target.id));
+        if (selected?.id === target.id) setSelected(null);
       } else {
         setReservations((prev) =>
           prev.map((item) => {
-            if (item.id !== selected.id) return item;
+            if (item.id !== target.id) return item;
             if (action === "confirm_payment")
               return { ...item, status: "confirmed", admin_notes: actionNotes };
             if (action === "reject_payment")
@@ -385,15 +418,34 @@ export default function ReservationsManager({
                           {r.status.replace("_", " ")}
                         </span>
                       </td>
-                      <td className="px-5 py-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openDetails(r)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-[#15803D] hover:text-white font-semibold text-xs transition-colors"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Review
-                        </button>
+                      <td className="px-5 py-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openDetails(r)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-[#15803D] hover:text-white font-semibold text-xs transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Review
+                          </button>
+                          <button
+                            type="button"
+                            title="Move to Trash"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Move booking ${r.reference_code} to Trash? You can restore or permanently delete it from Admin Settings.`
+                                )
+                              ) {
+                                void runAction("move_to_trash", r);
+                              }
+                            }}
+                            className="p-1.5 rounded-lg bg-stone-100 hover:bg-red-100 text-stone-500 hover:text-red-600 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -562,6 +614,20 @@ export default function ReservationsManager({
             )}
 
             <div className="mt-6 pt-5 border-t border-stone-200 flex flex-wrap gap-3 justify-end">
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => runAction("move_to_trash")}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 text-sm font-bold mr-auto"
+              >
+                {busyAction === "move_to_trash" ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Trash2 className="w-4 h-4" />
+                )}
+                Move to Trash
+              </button>
+
               {!rescheduleMode ? (
                 <button
                   type="button"

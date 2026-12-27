@@ -366,18 +366,28 @@ export async function sendReservationEmail(
   // Option C: SMTP (Nodemailer)
   if (hasSmtp) {
     try {
+      const stripQuotes = (v?: string) =>
+        (v || "").trim().replace(/^["']|["']$/g, "");
+      const smtpHost = stripQuotes(process.env.SMTP_HOST);
+      const smtpPort = Number(stripQuotes(process.env.SMTP_PORT) || 587);
+      const smtpSecure =
+        stripQuotes(process.env.SMTP_SECURE) === "true" || smtpPort === 465;
+      const smtpUser = stripQuotes(process.env.SMTP_USER);
+      const smtpPass = stripQuotes(process.env.SMTP_PASS);
+      const fromHeader = stripQuotes(configuredFrom);
+
       const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        secure: process.env.SMTP_SECURE === "true",
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpSecure,
         auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS,
+          user: smtpUser,
+          pass: smtpPass,
         },
       });
 
       await transporter.sendMail({
-        from: configuredFrom,
+        from: fromHeader,
         to: params.to,
         subject,
         html,

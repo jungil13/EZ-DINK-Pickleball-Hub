@@ -801,46 +801,55 @@ export default function ReservationClient({
             className="lg:col-span-8 glass-card rounded-3xl p-5 sm:p-8 transition-all duration-300"
           >
             {/* Top Date Switcher + Calendar Dropdown */}
-            <div className="relative flex items-center justify-between gap-3 pb-6 border-b border-stone-100">
-              <button
-                type="button"
-                disabled={selectedDate <= todayStr}
-                onClick={() => shiftDate(-1)}
-                aria-label="Previous day"
-                className="w-11 h-11 rounded-xl border border-stone-200 flex items-center justify-center text-stone-700 hover:bg-stone-50 disabled:opacity-35 disabled:cursor-not-allowed"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCalendarOpen((prev) => !prev)}
-                className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 font-bold text-stone-900 text-base shadow-2xs"
-              >
-                <CalendarIcon className="w-4 h-4 text-stone-500" />
-                <span>
-                  {selectedDate === todayStr
-                    ? "Today"
-                    : new Date(`${selectedDate}T00:00:00`).toLocaleDateString(
-                        "en-US",
-                        { month: "short", day: "numeric", year: "numeric" }
-                      )}
+            <div className="relative pb-6 border-b border-stone-100">
+              <div className="flex items-center justify-center gap-1.5 mb-2.5">
+                <CalendarIcon className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                <span className="text-xs font-extrabold tracking-wider text-[#0F2557] uppercase">
+                  Select a Date
                 </span>
-                <ChevronDown className="w-4 h-4 text-stone-500" />
-              </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => shiftDate(1)}
-                aria-label="Next day"
-                className="w-11 h-11 rounded-xl border border-stone-200 flex items-center justify-center text-stone-700 hover:bg-stone-50"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  disabled={selectedDate <= todayStr}
+                  onClick={() => shiftDate(-1)}
+                  aria-label="Previous day"
+                  className="w-11 h-11 rounded-xl border border-stone-200 flex items-center justify-center text-stone-700 hover:bg-stone-50 disabled:opacity-35 disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCalendarOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-xl border-2 border-blue-200 bg-blue-50/40 hover:bg-blue-50 font-bold text-[#0F2557] text-base shadow-2xs transition-colors"
+                >
+                  <CalendarIcon className="w-4 h-4 text-[#1D4ED8]" />
+                  <span>
+                    {selectedDate === todayStr
+                      ? "Today"
+                      : new Date(`${selectedDate}T00:00:00`).toLocaleDateString(
+                          "en-US",
+                          { month: "short", day: "numeric", year: "numeric" }
+                        )}
+                  </span>
+                  <ChevronDown className="w-4 h-4 text-[#1D4ED8]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => shiftDate(1)}
+                  aria-label="Next day"
+                  className="w-11 h-11 rounded-xl border border-stone-200 flex items-center justify-center text-stone-700 hover:bg-stone-50"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </div>
 
               {/* Calendar Popover */}
               {calendarOpen && (
-                <div className="absolute left-1/2 -translate-x-1/2 top-16 z-30 w-[min(20rem,calc(100vw-2.5rem))] bg-white rounded-2xl border border-stone-200 shadow-xl p-4">
+                <div className="absolute left-1/2 -translate-x-1/2 top-22 z-30 w-[min(20rem,calc(100vw-2.5rem))] bg-white rounded-2xl border border-stone-200 shadow-xl p-4">
                   <div className="flex items-center justify-between mb-3">
                     <button
                       type="button"

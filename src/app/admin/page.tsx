@@ -31,18 +31,22 @@ export default async function AdminDashboardPage() {
   ] = await Promise.all([
     supabase
       .from("reservations")
-      .select("*", { count: "exact", head: true }),
+      .select("*", { count: "exact", head: true })
+      .is("deleted_at", null),
     supabase
       .from("reservations")
       .select("*", { count: "exact", head: true })
+      .is("deleted_at", null)
       .eq("status", "pending_verification"),
     supabase
       .from("reservations")
       .select("*", { count: "exact", head: true })
+      .is("deleted_at", null)
       .eq("status", "confirmed"),
     supabase
       .from("reservations")
       .select("*, courts(name)")
+      .is("deleted_at", null)
       .eq("reservation_date", todayStr)
       .order("start_time"),
   ]);

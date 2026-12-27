@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Save, Check } from "lucide-react";
+import { Save, Check, Trash2, RotateCcw, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { SiteSettings } from "@/types/database";
+import { formatTime12h, formatCurrency } from "@/lib/pricing";
+import type { Reservation, SiteSettings } from "@/types/database";
 
 interface AuditLogRow {
   id: string;
@@ -17,10 +18,17 @@ interface AuditLogRow {
 export default function SettingsManager({
   initialSettings,
   auditLogs,
+  initialTrashedReservations = [],
 }: {
   initialSettings: SiteSettings | null;
   auditLogs: AuditLogRow[];
+  initialTrashedReservations?: Reservation[];
 }) {
+  const [trashed, setTrashed] = useState<Reservation[]>(
+    initialTrashedReservations
+  );
+  const [trashBusyId, setTrashBusyId] = useState<string | null>(null);
+  const [trashError, setTrashError] = useState("");
   const [settings, setSettings] = useState<SiteSettings>(
     initialSettings ?? {
       id: "",
@@ -59,6 +67,57 @@ export default function SettingsManager({
     setSaving(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 3000);
+  }
+
+  async function handleRestore(id: string) {
+    setTrashBusyId(id);
+    setTrashError("");
+    try {
+      const res = await fetch("/api/admin/reservations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reservationId: id, action: "restore" }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setTrashError(json.error || "Failed to restore booking.");
+      } else {
+        setTrashed((prev) => prev.filter((r) => r.id !== id));
+      }
+    } catch {
+      setTrashError("Network error while restoring booking.");
+    } finally {
+      setTrashBusyId(null);
+    }
+  }
+
+  async function handlePermanentDelete(r: Reservation) {
+    if (
+      !window.confirm(
+        `Permanently delete booking ${r.reference_code}? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setTrashBusyId(r.id);
+    setTrashError("");
+    try {
+      const res = await fetch("/api/admin/reservations", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reservationId: r.id }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setTrashError(json.error || "Failed to permanently delete booking.");
+      } else {
+        setTrashed((prev) => prev.filter((item) => item.id !== r.id));
+      }
+    } catch {
+      setTrashError("Network error while deleting booking.");
+    } finally {
+      setTrashBusyId(null);
+    }
   }
 
   return (
@@ -184,6 +243,107 @@ export default function SettingsManager({
           {saving ? "Saving..." : "Save Settings"}
         </button>
       </form>
+
+      {/* Trash Bin (Deleted Bookings) */}
+      <div className="bg-white rounded-2xl border border-stone-200 p-6">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 rounded-xl bg-red-50 text-red-600">
+              <Trash2 className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="text-lg font-extrabold text-[#163020]">
+                Trash ({trashed.length})
+              </h2>
+              <p className="text-xs text-stone-500">
+                Deleted bookings moved to trash. Restore them to Reservations or
+                delete them permanently.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {trashError && (
+          <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+            {trashError}
+          </div>
+        )}
+
+        {trashed.length === 0 ? (
+          <p className="text-sm text-stone-500 py-4">
+            Trash is empty. No deleted bookings.
+          </p>
+        ) : (
+          <div className="divide-y divide-stone-100">
+            {trashed.map((r) => {
+              const isBusy = trashBusyId === r.id;
+              return (
+                <div
+                  key={r.id}
+                  className="py-3.5 flex flex-wrap items-center justify-between gap-4 text-sm"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-[#163020]">
+                        {r.reference_code}
+                      </span>
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 font-semibold">
+                        {r.status.replace("_", " ")}
+                      </span>
+                    </div>
+                    <p className="text-stone-700 font-semibold mt-0.5">
+                      {r.customer_name} • {r.customer_email}
+                    </p>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      {r.courts?.name || "Court"} • {r.reservation_date} •{" "}
+                      {formatTime12h(r.start_time)} –{" "}
+                      {formatTime12h(r.end_time)} •{" "}
+                      <strong className="text-[#15803D]">
+                        {formatCurrency(r.total_amount)}
+                      </strong>
+                    </p>
+                    {r.deleted_at && (
+                      <p className="text-[11px] text-stone-400 mt-0.5">
+                        Moved to trash:{" "}
+                        {new Date(r.deleted_at).toLocaleString()}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleRestore(r.id)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-60 text-xs font-bold text-stone-700"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      )}
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handlePermanentDelete(r)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-xs font-bold text-white"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                      Delete Permanently
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Recent Audit Logs */}
       <div className="bg-white rounded-2xl border border-stone-200 p-6">

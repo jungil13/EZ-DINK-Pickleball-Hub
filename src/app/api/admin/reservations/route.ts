@@ -15,6 +15,8 @@ const actionSchema = z.object({
     "reject_payment",
     "cancel",
     "reschedule",
+    "move_to_trash",
+    "restore",
   ]),
   adminNotes: z.string().max(500).optional(),
   newDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -23,19 +25,28 @@ const actionSchema = z.object({
   newCourtId: z.string().uuid().optional(),
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const admin = await getAuthenticatedAdmin();
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const showTrashed =
+      request.nextUrl.searchParams.get("trashed") === "true";
+
     const adminClient = createAdminClient();
-    const { data, error } = await adminClient
+    let query = adminClient
       .from("reservations")
       .select("*, courts(id, name), payments(*)")
-      .order("created_at", { ascending: false })
+      .order(showTrashed ? "deleted_at" : "created_at", { ascending: false })
       .limit(200);
+
+    query = showTrashed
+      ? query.not("deleted_at", "is", null)
+      : query.is("deleted_at", null);
+
+    const { data, error } = await query;
 
     if (error) {
       return NextResponse.json(
@@ -214,6 +225,36 @@ export async function PATCH(request: NextRequest) {
       updatedEnd = normEnd;
       updatedCourtName = newCourt?.name || updatedCourtName;
       emailEvent = "reservation_rescheduled";
+    } else if (action === "move_to_trash") {
+      const { error: trashError } = await adminClient
+        .from("reservations")
+        .update({
+          deleted_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", reservationId);
+
+      if (trashError) {
+        return NextResponse.json(
+          { error: trashError.message || "Failed to move booking to trash." },
+          { status: 500 }
+        );
+      }
+    } else if (action === "restore") {
+      const { error: restoreError } = await adminClient
+        .from("reservations")
+        .update({
+          deleted_at: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", reservationId);
+
+      if (restoreError) {
+        return NextResponse.json(
+          { error: restoreError.message || "Failed to restore booking." },
+          { status: 500 }
+        );
+      }
     }
 
     await logAdminAction({
@@ -257,6 +298,85 @@ export async function PATCH(request: NextRequest) {
     console.error("PATCH /api/admin/reservations error:", err);
     return NextResponse.json(
       { error: "Failed to update reservation." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    if (!isSameOriginRequest(request)) {
+      return NextResponse.json(
+        { error: "Forbidden cross-origin request." },
+        { status: 403 }
+      );
+    }
+
+    const admin = await getAuthenticatedAdmin();
+    if (!admin) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const idSchema = z.object({ reservationId: z.string().uuid() });
+    const parsed = idSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Valid reservationId is required." },
+        { status: 400 }
+      );
+    }
+
+    const { reservationId } = parsed.data;
+    const adminClient = createAdminClient();
+
+    const { data: existing } = await adminClient
+      .from("reservations")
+      .select("id, reference_code, payments(receipt_storage_path)")
+      .eq("id", reservationId)
+      .single();
+
+    if (!existing) {
+      return NextResponse.json(
+        { error: "Reservation not found." },
+        { status: 404 }
+      );
+    }
+
+    // Delete receipt files from storage if present
+    const receiptPaths = (existing.payments ?? [])
+      .map((p: { receipt_storage_path?: string }) => p.receipt_storage_path)
+      .filter((p): p is string => Boolean(p));
+    if (receiptPaths.length > 0) {
+      await adminClient.storage.from("payment-receipts").remove(receiptPaths);
+    }
+
+    const { error: deleteError } = await adminClient
+      .from("reservations")
+      .delete()
+      .eq("id", reservationId);
+
+    if (deleteError) {
+      return NextResponse.json(
+        { error: deleteError.message || "Failed to delete reservation." },
+        { status: 500 }
+      );
+    }
+
+    await logAdminAction({
+      adminId: admin.id,
+      adminEmail: admin.email,
+      action: "permanent_delete",
+      entityType: "reservation",
+      entityId: reservationId,
+      details: { reference_code: existing.reference_code },
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error("DELETE /api/admin/reservations error:", err);
+    return NextResponse.json(
+      { error: "Failed to delete reservation." },
       { status: 500 }
     );
   }

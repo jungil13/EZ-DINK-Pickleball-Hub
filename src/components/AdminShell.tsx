@@ -21,6 +21,7 @@ import {
   Volume2,
   VolumeX,
   CheckCheck,
+  Trash2,
 } from "lucide-react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
@@ -95,12 +96,32 @@ export default function AdminShell({
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [bellOpen, setBellOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [liveToast, setLiveToast] = useState<AdminNotification | null>(null);
   const soundEnabledRef = useRef(true);
+  const seenNotifIdsRef = useRef<Set<string> | null>(null);
+  const pathnameRef = useRef(pathname);
   const bellRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
+
+  const notifyNewArrival = useCallback(
+    (incoming: AdminNotification) => {
+      if (soundEnabledRef.current) {
+        playNotificationChime();
+      }
+      setLiveToast(incoming);
+      if (pathnameRef.current === "/admin") {
+        router.refresh();
+      }
+    },
+    [router]
+  );
 
   const fetchNotifications = useCallback(async () => {
     if (!isSupabaseConfigured()) return;
@@ -110,14 +131,28 @@ export default function AdminShell({
       .select("*")
       .order("created_at", { ascending: false })
       .limit(20);
-    if (data) setNotifications(data as AdminNotification[]);
-  }, []);
+    if (data) {
+      const list = data as AdminNotification[];
+      if (seenNotifIdsRef.current === null) {
+        seenNotifIdsRef.current = new Set(list.map((n) => n.id));
+      } else {
+        const brandNew = list.find(
+          (n) => !n.is_read && !seenNotifIdsRef.current!.has(n.id)
+        );
+        list.forEach((n) => seenNotifIdsRef.current!.add(n.id));
+        if (brandNew) {
+          notifyNewArrival(brandNew);
+        }
+      }
+      setNotifications(list);
+    }
+  }, [notifyNewArrival]);
 
   useEffect(() => {
     fetchNotifications();
   }, [fetchNotifications]);
 
-  // Realtime subscription for incoming notifications
+  // Realtime subscription + polling fallback for incoming notifications
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
     const supabase = createClient();
@@ -129,9 +164,17 @@ export default function AdminShell({
         { event: "INSERT", schema: "public", table: "notifications" },
         (payload) => {
           const newNotif = payload.new as AdminNotification;
-          setNotifications((prev) => [newNotif, ...prev].slice(0, 20));
-          if (soundEnabledRef.current) {
-            playNotificationChime();
+          if (!seenNotifIdsRef.current) {
+            seenNotifIdsRef.current = new Set();
+          }
+          const isNew = !seenNotifIdsRef.current.has(newNotif.id);
+          seenNotifIdsRef.current.add(newNotif.id);
+          setNotifications((prev) => {
+            if (prev.some((n) => n.id === newNotif.id)) return prev;
+            return [newNotif, ...prev].slice(0, 20);
+          });
+          if (isNew) {
+            notifyNewArrival(newNotif);
           }
         }
       )
@@ -142,12 +185,41 @@ export default function AdminShell({
           fetchNotifications();
         }
       )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "notifications" },
+        () => {
+          fetchNotifications();
+        }
+      )
       .subscribe();
 
+    const pollTimer = setInterval(() => {
+      fetchNotifications();
+    }, 10000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        fetchNotifications();
+      }
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
     return () => {
+      clearInterval(pollTimer);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       supabase.removeChannel(channel);
     };
-  }, [fetchNotifications]);
+  }, [fetchNotifications, notifyNewArrival]);
+
+  // Auto-hide live toast after 8 seconds
+  useEffect(() => {
+    if (!liveToast) return;
+    const t = setTimeout(() => setLiveToast(null), 8000);
+    return () => clearTimeout(t);
+  }, [liveToast]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -180,6 +252,23 @@ export default function AdminShell({
       prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
     );
     await supabase.from("notifications").update({ is_read: true }).eq("id", id);
+  }
+
+  async function deleteNotification(id: string) {
+    if (!isSupabaseConfigured()) return;
+    const supabase = createClient();
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    if (liveToast?.id === id) setLiveToast(null);
+    await supabase.from("notifications").delete().eq("id", id);
+  }
+
+  async function deleteAllNotifications() {
+    if (!isSupabaseConfigured() || notifications.length === 0) return;
+    const supabase = createClient();
+    const ids = notifications.map((n) => n.id);
+    setNotifications([]);
+    setLiveToast(null);
+    await supabase.from("notifications").delete().in("id", ids);
   }
 
   async function handleLogout() {
@@ -346,20 +435,32 @@ export default function AdminShell({
 
               {bellOpen && (
                 <div className="absolute right-0 mt-2 w-[min(22rem,calc(100vw-2rem))] sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden z-50">
-                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50">
                     <span className="font-extrabold text-sm text-[#0F2557]">
                       Notifications ({unreadCount} unread)
                     </span>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={markAllAsRead}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-[#1D4ED8] hover:underline"
-                      >
-                        <CheckCheck className="w-3.5 h-3.5" />
-                        Mark all read
-                      </button>
-                    )}
+                    <div className="flex items-center gap-3">
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllAsRead}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#1D4ED8] hover:underline"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          Mark read
+                        </button>
+                      )}
+                      {notifications.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={deleteAllNotifications}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-red-600 hover:underline"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Clear all
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
@@ -369,32 +470,45 @@ export default function AdminShell({
                       </div>
                     ) : (
                       notifications.map((n) => (
-                        <Link
+                        <div
                           key={n.id}
-                          href="/admin/reservations"
-                          onClick={() => {
-                            markOneAsRead(n.id);
-                            setBellOpen(false);
-                          }}
-                          className={`block px-4 py-3 hover:bg-blue-50/50 transition-colors ${
+                          className={`flex items-start gap-2 px-4 py-3 hover:bg-blue-50/50 transition-colors ${
                             !n.is_read ? "bg-blue-50/40" : "bg-white"
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-xs font-extrabold text-[#0F2557]">
-                              {n.title}
+                          <Link
+                            href="/admin/reservations"
+                            onClick={() => {
+                              markOneAsRead(n.id);
+                              setBellOpen(false);
+                            }}
+                            className="flex-1 min-w-0"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-extrabold text-[#0F2557]">
+                                {n.title}
+                              </p>
+                              {!n.is_read && (
+                                <span className="w-2 h-2 rounded-full bg-[#1D4ED8] shrink-0 mt-1" />
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-600 mt-1">
+                              {n.message}
                             </p>
-                            {!n.is_read && (
-                              <span className="w-2 h-2 rounded-full bg-[#1D4ED8] shrink-0 mt-1" />
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-600 mt-1">
-                            {n.message}
-                          </p>
-                          <p className="text-[10px] text-slate-400 mt-1">
-                            {new Date(n.created_at).toLocaleString()}
-                          </p>
-                        </Link>
+                            <p className="text-[10px] text-slate-400 mt-1">
+                              {new Date(n.created_at).toLocaleString()}
+                            </p>
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => deleteNotification(n.id)}
+                            aria-label="Delete notification"
+                            title="Delete notification"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       ))
                     )}
                   </div>
@@ -408,6 +522,54 @@ export default function AdminShell({
           {children}
         </main>
       </div>
+
+      {/* Live Incoming Reservation / Notification Toast */}
+      {liveToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 w-[min(23rem,calc(100vw-2rem))] bg-white rounded-2xl border-2 border-[#1D4ED8] shadow-2xl p-4"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#1D4ED8] animate-ping shrink-0" />
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#1D4ED8]">
+                {liveToast.title}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLiveToast(null)}
+              aria-label="Dismiss notification"
+              className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs sm:text-sm text-slate-700 mt-1.5 leading-snug">
+            {liveToast.message}
+          </p>
+          <div className="mt-3 flex items-center gap-2">
+            <Link
+              href="/admin/reservations"
+              onClick={() => {
+                markOneAsRead(liveToast.id);
+                setLiveToast(null);
+              }}
+              className="inline-flex items-center justify-center bg-[#0F2557] hover:bg-[#1D4ED8] text-white text-xs font-bold px-3.5 py-2 rounded-xl transition-colors"
+            >
+              View Reservations
+            </Link>
+            <button
+              type="button"
+              onClick={() => setLiveToast(null)}
+              className="text-xs font-semibold text-slate-500 hover:text-slate-700 px-2.5 py-2"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

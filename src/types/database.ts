@@ -89,6 +89,7 @@ export interface Reservation {
   total_amount: number;
   status: ReservationStatus;
   admin_notes: string;
+  deleted_at?: string | null;
   created_at: string;
   updated_at: string;
   courts?: Pick<Court, "id" | "name" | "surface_type" | "is_indoor">;

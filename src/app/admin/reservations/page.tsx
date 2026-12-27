@@ -14,6 +14,7 @@ export default async function AdminReservationsPage() {
     supabase
       .from("reservations")
       .select("*, courts(id, name), payments(*)")
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(200),
     supabase.from("courts").select("*").order("display_order"),
