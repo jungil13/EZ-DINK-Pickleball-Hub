@@ -59,15 +59,18 @@ export default function Footer() {
             <p className="font-bold text-white uppercase tracking-wider text-xs">
               Quick Navigation
             </p>
-            <div className="flex md:justify-end gap-5">
-              <Link href="/" className="hover:text-blue-300 transition-colors">
+            <div className="flex flex-wrap md:justify-end gap-5">
+              <Link
+                href="/#reserve"
+                className="hover:text-blue-300 transition-colors"
+              >
                 Reservation
               </Link>
               <Link
-                href="/schedules"
+                href="/#check-status"
                 className="hover:text-blue-300 transition-colors"
               >
-                Schedules
+                Check Booking Status
               </Link>
               <Link
                 href="/facilities"

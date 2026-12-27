@@ -20,7 +20,6 @@ export default function Navbar() {
 
   const navLinks = [
     { href: "/#reserve", label: "RESERVATION" },
-    { href: "/#reserve", label: "SCHEDULES" },
     { href: "/#check-status", label: "CHECK BOOKING STATUS" },
     { href: "/facilities", label: "FACILITIES" },
   ];
