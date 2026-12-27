@@ -158,7 +158,7 @@ export default async function AdminDashboardPage() {
                   {todayList.map((r) => (
                     <tr key={r.id} className="hover:bg-stone-50">
                       <td className="px-6 py-4 font-bold text-[#163020]">
-                        {r.reference_code}
+                        {r.reference_code.replace(/-\d+$/, "")}
                       </td>
                       <td className="px-6 py-4">
                         {formatTime12h(r.start_time)} –{" "}

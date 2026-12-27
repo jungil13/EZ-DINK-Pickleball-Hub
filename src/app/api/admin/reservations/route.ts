@@ -112,6 +112,17 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    const baseRef = String(existing.reference_code).replace(/-\d+$/, "");
+    const { data: groupRows } = await adminClient
+      .from("reservations")
+      .select("*, courts(name)")
+      .or(`reference_code.eq.${baseRef},reference_code.like.${baseRef}-%`)
+      .order("start_time", { ascending: true });
+
+    const groupList =
+      groupRows && groupRows.length > 0 ? groupRows : [existing];
+    const groupIds = groupList.map((row) => row.id);
+
     let emailEvent: EmailEventType | null = null;
     let updatedDate = existing.reservation_date;
     let updatedStart = existing.start_time;
@@ -126,7 +137,7 @@ export async function PATCH(request: NextRequest) {
           admin_notes: adminNotes ?? existing.admin_notes,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", reservationId);
+        .in("id", groupIds);
 
       await adminClient
         .from("payments")
@@ -136,7 +147,7 @@ export async function PATCH(request: NextRequest) {
           verified_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
-        .eq("reservation_id", reservationId);
+        .in("reservation_id", groupIds);
 
       emailEvent = "payment_confirmed";
     } else if (action === "reject_payment") {
@@ -147,7 +158,7 @@ export async function PATCH(request: NextRequest) {
           admin_notes: adminNotes || "Payment could not be verified.",
           updated_at: new Date().toISOString(),
         })
-        .eq("id", reservationId);
+        .in("id", groupIds);
 
       await adminClient
         .from("payments")
@@ -158,7 +169,7 @@ export async function PATCH(request: NextRequest) {
           rejection_reason: adminNotes || "Payment could not be verified.",
           updated_at: new Date().toISOString(),
         })
-        .eq("reservation_id", reservationId);
+        .in("reservation_id", groupIds);
 
       emailEvent = "payment_rejected";
     } else if (action === "cancel") {
@@ -169,7 +180,7 @@ export async function PATCH(request: NextRequest) {
           admin_notes: adminNotes ?? existing.admin_notes,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", reservationId);
+        .in("id", groupIds);
 
       emailEvent = "reservation_cancelled";
     } else if (action === "reschedule") {
@@ -232,7 +243,7 @@ export async function PATCH(request: NextRequest) {
           deleted_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
-        .eq("id", reservationId);
+        .in("id", groupIds);
 
       if (trashError) {
         return NextResponse.json(
@@ -247,7 +258,7 @@ export async function PATCH(request: NextRequest) {
           deleted_at: null,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", reservationId);
+        .in("id", groupIds);
 
       if (restoreError) {
         return NextResponse.json(
@@ -275,17 +286,41 @@ export async function PATCH(request: NextRequest) {
     let emailResult: { sent: boolean; provider?: string; error?: string } | null =
       null;
     if (emailEvent && siteSettings?.email_notifications_enabled !== false) {
+      const isGroupAction = action !== "reschedule" && groupList.length > 1;
+      const emailTotal = isGroupAction
+        ? groupList.reduce(
+            (sum, row) => sum + Number(row.total_amount || 0),
+            0
+          )
+        : Number(existing.total_amount);
+      const emailCourtName = isGroupAction
+        ? [
+            ...new Set(
+              groupList.map((row) => row.courts?.name || "Court")
+            ),
+          ].join(", ")
+        : updatedCourtName;
+
       emailResult = await sendReservationEmail({
         to: existing.customer_email,
         eventType: emailEvent,
-        referenceCode: existing.reference_code,
+        referenceCode: baseRef,
         customerName: existing.customer_name,
-        courtName: updatedCourtName,
+        courtName: emailCourtName,
         reservationDate: updatedDate,
         startTime: updatedStart,
         endTime: updatedEnd,
-        totalAmount: Number(existing.total_amount),
+        totalAmount: emailTotal,
         reason: adminNotes,
+        ...(isGroupAction
+          ? {
+              slots: groupList.map((row) => ({
+                courtName: row.courts?.name || "Court",
+                startTime: row.start_time,
+                endTime: row.end_time,
+              })),
+            }
+          : {}),
       });
     }
 
@@ -343,10 +378,25 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
+    const baseRef = String(existing.reference_code).replace(/-\d+$/, "");
+    const { data: groupRows } = await adminClient
+      .from("reservations")
+      .select("id, payments(receipt_storage_path)")
+      .or(`reference_code.eq.${baseRef},reference_code.like.${baseRef}-%`);
+
+    const groupList =
+      groupRows && groupRows.length > 0 ? groupRows : [existing];
+    const groupIds = groupList.map((row) => row.id);
+
     // Delete receipt files from storage if present
-    const receiptPaths = (existing.payments ?? [])
-      .map((p: { receipt_storage_path?: string }) => p.receipt_storage_path)
-      .filter((p): p is string => Boolean(p));
+    const receiptPaths = [
+      ...new Set(
+        groupList
+          .flatMap((row) => row.payments ?? [])
+          .map((p: { receipt_storage_path?: string }) => p.receipt_storage_path)
+          .filter((p): p is string => Boolean(p))
+      ),
+    ];
     if (receiptPaths.length > 0) {
       await adminClient.storage.from("payment-receipts").remove(receiptPaths);
     }
@@ -354,7 +404,7 @@ export async function DELETE(request: NextRequest) {
     const { error: deleteError } = await adminClient
       .from("reservations")
       .delete()
-      .eq("id", reservationId);
+      .in("id", groupIds);
 
     if (deleteError) {
       return NextResponse.json(

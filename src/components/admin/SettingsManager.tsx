@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Save, Check, Trash2, RotateCcw, Loader2 } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Save, Check, Trash2, RotateCcw, Loader2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatTime12h, formatCurrency } from "@/lib/pricing";
 import type { Reservation, SiteSettings } from "@/types/database";
@@ -28,7 +28,18 @@ export default function SettingsManager({
     initialTrashedReservations
   );
   const [trashBusyId, setTrashBusyId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [trashError, setTrashError] = useState("");
+  const [toast, setToast] = useState<{
+    message: string;
+    type: "success" | "error";
+  } | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
   const [settings, setSettings] = useState<SiteSettings>(
     initialSettings ?? {
       id: "",
@@ -69,36 +80,51 @@ export default function SettingsManager({
     setTimeout(() => setSaved(false), 3000);
   }
 
-  async function handleRestore(id: string) {
-    setTrashBusyId(id);
+  async function handleRestore(r: Reservation) {
+    setTrashBusyId(r.id);
     setTrashError("");
     try {
       const res = await fetch("/api/admin/reservations", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reservationId: id, action: "restore" }),
+        body: JSON.stringify({ reservationId: r.id, action: "restore" }),
       });
       const json = await res.json();
       if (!res.ok) {
         setTrashError(json.error || "Failed to restore booking.");
+        setToast({
+          message: json.error || "Failed to restore booking.",
+          type: "error",
+        });
       } else {
-        setTrashed((prev) => prev.filter((r) => r.id !== id));
+        const baseRef = r.reference_code.replace(/-\d+$/, "");
+        setTrashed((prev) =>
+          prev.filter(
+            (item) => item.reference_code.replace(/-\d+$/, "") !== baseRef
+          )
+        );
+        setToast({
+          message: `Booking ${baseRef} restored to Reservations.`,
+          type: "success",
+        });
       }
     } catch {
       setTrashError("Network error while restoring booking.");
+      setToast({
+        message: "Network error while restoring booking.",
+        type: "error",
+      });
     } finally {
       setTrashBusyId(null);
     }
   }
 
   async function handlePermanentDelete(r: Reservation) {
-    if (
-      !window.confirm(
-        `Permanently delete booking ${r.reference_code}? This cannot be undone.`
-      )
-    ) {
+    if (confirmDeleteId !== r.id) {
+      setConfirmDeleteId(r.id);
       return;
     }
+    setConfirmDeleteId(null);
     setTrashBusyId(r.id);
     setTrashError("");
     try {
@@ -110,11 +136,28 @@ export default function SettingsManager({
       const json = await res.json();
       if (!res.ok) {
         setTrashError(json.error || "Failed to permanently delete booking.");
+        setToast({
+          message: json.error || "Failed to permanently delete booking.",
+          type: "error",
+        });
       } else {
-        setTrashed((prev) => prev.filter((item) => item.id !== r.id));
+        const baseRef = r.reference_code.replace(/-\d+$/, "");
+        setTrashed((prev) =>
+          prev.filter(
+            (item) => item.reference_code.replace(/-\d+$/, "") !== baseRef
+          )
+        );
+        setToast({
+          message: `Booking ${baseRef} permanently deleted.`,
+          type: "success",
+        });
       }
     } catch {
       setTrashError("Network error while deleting booking.");
+      setToast({
+        message: "Network error while deleting booking.",
+        type: "error",
+      });
     } finally {
       setTrashBusyId(null);
     }
@@ -285,7 +328,7 @@ export default function SettingsManager({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-extrabold text-[#163020]">
-                        {r.reference_code}
+                        {r.reference_code.replace(/-\d+$/, "")}
                       </span>
                       <span className="text-xs px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 font-semibold">
                         {r.status.replace("_", " ")}
@@ -314,7 +357,7 @@ export default function SettingsManager({
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => handleRestore(r.id)}
+                      onClick={() => handleRestore(r)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-60 text-xs font-bold text-stone-700"
                     >
                       {isBusy ? (
@@ -324,19 +367,41 @@ export default function SettingsManager({
                       )}
                       Restore
                     </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handlePermanentDelete(r)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-xs font-bold text-white"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
+                    {confirmDeleteId === r.id ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handlePermanentDelete(r)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-xs font-bold text-white"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-600"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handlePermanentDelete(r)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-xs font-bold text-white"
+                      >
                         <Trash2 className="w-3.5 h-3.5" />
-                      )}
-                      Delete Permanently
-                    </button>
+                        Delete Permanently
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -377,6 +442,29 @@ export default function SettingsManager({
           </div>
         )}
       </div>
+      {/* Toast Alert */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl shadow-2xl border text-sm font-bold ${
+            toast.type === "error"
+              ? "bg-red-600 text-white border-red-700"
+              : "bg-[#0F2557] text-white border-blue-900"
+          }`}
+        >
+          <Trash2 className="w-4 h-4 shrink-0 text-blue-200" />
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Close toast"
+            className="p-1 rounded-lg hover:bg-white/15"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

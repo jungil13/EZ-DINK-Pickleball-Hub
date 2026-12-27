@@ -22,12 +22,12 @@ export default function StatusLookup() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<LookedUpReservation | null>(null);
+  const [results, setResults] = useState<LookedUpReservation[]>([]);
 
   async function handleLookup(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    setResult(null);
+    setResults([]);
     setLoading(true);
 
     try {
@@ -39,8 +39,12 @@ export default function StatusLookup() {
       const json = await res.json();
       if (!res.ok) {
         setError(json.error || "Reservation not found.");
+      } else if (Array.isArray(json.reservations) && json.reservations.length > 0) {
+        setResults(json.reservations as LookedUpReservation[]);
+      } else if (json.reservation) {
+        setResults([json.reservation as LookedUpReservation]);
       } else {
-        setResult(json.reservation);
+        setError("Reservation not found.");
       }
     } catch {
       setError("Network error. Please try again.");
@@ -163,68 +167,112 @@ export default function StatusLookup() {
           </div>
         )}
 
-        {result && (
-          <div
-            className={`mt-6 p-6 rounded-2xl border ${
-              statusConfig[result.status].bg
-            }`}
-          >
-            {(() => {
-              const cfg = statusConfig[result.status];
-              const Icon = cfg.icon;
-              return (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-2.5">
-                      <Icon className="w-6 h-6" />
-                      <span className="text-lg font-extrabold">
-                        {result.reference_code}
-                      </span>
-                    </div>
-                    <span
-                      className={`px-4 py-1.5 rounded-full text-sm font-bold ${cfg.badge}`}
-                    >
-                      {cfg.label}
+        {results.length > 0 && (() => {
+          const primary = results[0];
+          const baseRef = primary.reference_code.replace(/-\d+$/, "");
+          const combinedTotal = results.reduce(
+            (sum, item) => sum + Number(item.total_amount || 0),
+            0
+          );
+          const cfg = statusConfig[primary.status];
+          const Icon = cfg.icon;
+
+          return (
+            <div className={`mt-6 p-6 rounded-2xl border ${cfg.bg}`}>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <div className="flex items-center gap-2.5">
+                  <Icon className="w-6 h-6" />
+                  <span className="text-lg font-extrabold">{baseRef}</span>
+                </div>
+                <span
+                  className={`px-4 py-1.5 rounded-full text-sm font-bold ${cfg.badge}`}
+                >
+                  {cfg.label}
+                </span>
+              </div>
+              <p className="text-base mb-4">{cfg.desc}</p>
+              {primary.admin_notes && (
+                <p className="text-sm font-semibold mb-4 p-3 rounded-xl bg-white/70 border border-current/20">
+                  Note: {primary.admin_notes}
+                </p>
+              )}
+
+              {results.length === 1 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-current/15 text-sm">
+                  <div>
+                    <span className="block opacity-75">Court</span>
+                    <span className="font-bold text-base">
+                      {primary.court_name}
                     </span>
                   </div>
-                  <p className="text-base mb-4">{cfg.desc}</p>
-                  {result.admin_notes && (
-                    <p className="text-sm font-semibold mb-4 p-3 rounded-xl bg-white/70 border border-current/20">
-                      Note: {result.admin_notes}
-                    </p>
-                  )}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-current/15 text-sm">
+                  <div>
+                    <span className="block opacity-75">Date</span>
+                    <span className="font-bold text-base">
+                      {primary.reservation_date}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block opacity-75">Time</span>
+                    <span className="font-bold text-base">
+                      {formatTime12h(primary.start_time)} -{" "}
+                      {formatTime12h(primary.end_time)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block opacity-75">Total Paid</span>
+                    <span className="font-bold text-base">
+                      {formatCurrency(combinedTotal)}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="pt-4 border-t border-current/15 space-y-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <span className="block opacity-75">Court</span>
+                      <span className="opacity-75">Date: </span>
                       <span className="font-bold text-base">
-                        {result.court_name}
+                        {primary.reservation_date}
                       </span>
                     </div>
                     <div>
-                      <span className="block opacity-75">Date</span>
-                      <span className="font-bold text-base">
-                        {result.reservation_date}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block opacity-75">Time</span>
-                      <span className="font-bold text-base">
-                        {formatTime12h(result.start_time)} -{" "}
-                        {formatTime12h(result.end_time)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block opacity-75">Total Paid</span>
-                      <span className="font-bold text-base">
-                        {formatCurrency(result.total_amount)}
+                      <span className="opacity-75">Total Paid: </span>
+                      <span className="font-extrabold text-base">
+                        {formatCurrency(combinedTotal)}
                       </span>
                     </div>
                   </div>
-                </>
-              );
-            })()}
-          </div>
-        )}
+
+                  <div className="space-y-2">
+                    <span className="block text-xs font-bold uppercase tracking-wider opacity-75">
+                      Booked Courts &amp; Time Slots
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {results.map((slot) => (
+                        <div
+                          key={slot.reference_code}
+                          className="p-3 rounded-xl bg-white/70 border border-current/15 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <span className="block font-extrabold">
+                              {slot.court_name}
+                            </span>
+                            <span className="block text-xs font-semibold opacity-90">
+                              {formatTime12h(slot.start_time)} -{" "}
+                              {formatTime12h(slot.end_time)}
+                            </span>
+                          </div>
+                          <span className="font-bold text-sm">
+                            {formatCurrency(slot.total_amount)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </section>
   );

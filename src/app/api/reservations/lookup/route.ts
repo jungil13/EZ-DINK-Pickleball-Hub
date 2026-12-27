@@ -46,11 +46,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const normalizedRef = parsed.data.referenceCode.trim().toUpperCase();
+    const baseRef = normalizedRef.replace(/-\d+$/, "");
+    const normalizedEmail = parsed.data.email.trim().toLowerCase();
+
     const adminClient = createAdminClient();
-    const { data, error } = await adminClient.rpc("lookup_reservation_status", {
-      p_reference_code: parsed.data.referenceCode,
-      p_email: parsed.data.email,
-    });
+    const { data: rows, error } = await adminClient
+      .from("reservations")
+      .select(
+        "reference_code, reservation_date, start_time, end_time, duration_minutes, number_of_players, total_amount, status, admin_notes, created_at, courts(name)"
+      )
+      .or(
+        `reference_code.eq.${baseRef},reference_code.like.${baseRef}-%`
+      )
+      .ilike("customer_email", normalizedEmail)
+      .order("start_time", { ascending: true });
 
     if (error) {
       return NextResponse.json(
@@ -59,8 +69,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const record = Array.isArray(data) ? data[0] : data;
-    if (!record) {
+    const mapped = (rows ?? []).map((r) => {
+      const courtObj = Array.isArray(r.courts) ? r.courts[0] : r.courts;
+      return {
+        reference_code: r.reference_code,
+        court_name: courtObj?.name || "Court",
+        reservation_date: r.reservation_date,
+        start_time: r.start_time,
+        end_time: r.end_time,
+        duration_minutes: r.duration_minutes,
+        number_of_players: r.number_of_players,
+        total_amount: r.total_amount,
+        status: r.status,
+        admin_notes: r.admin_notes,
+        created_at: r.created_at,
+      };
+    });
+
+    if (mapped.length === 0) {
       return NextResponse.json(
         {
           error:
@@ -70,7 +96,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({ reservation: record });
+    return NextResponse.json({
+      reservation: mapped[0],
+      reservations: mapped,
+    });
   } catch (err) {
     console.error("POST /api/reservations/lookup error:", err);
     return NextResponse.json(

@@ -13,10 +13,18 @@ import {
   Loader2,
   FileSpreadsheet,
   Trash2,
+  CalendarDays,
+  List,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { formatTime12h, formatCurrency } from "@/lib/pricing";
 import type { Court, Reservation } from "@/types/database";
+
+function formatDisplayRef(code: string): string {
+  return code.replace(/-\d+$/, "");
+}
 
 export default function ReservationsManager({
   initialReservations,
@@ -30,6 +38,18 @@ export default function ReservationsManager({
   const [search, setSearch] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [viewMode, setViewMode] = useState<"table" | "calendar">("table");
+  const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+  const [selectedDayStr, setSelectedDayStr] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}-${String(d.getDate()).padStart(2, "0")}`;
+  });
 
   const [selected, setSelected] = useState<Reservation | null>(null);
   const [receiptUrl, setReceiptUrl] = useState<string>("");
@@ -43,6 +63,19 @@ export default function ReservationsManager({
   const [newCourtId, setNewCourtId] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
+  const [trashConfirmTarget, setTrashConfirmTarget] =
+    useState<Reservation | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    type: "success" | "error";
+    undoReservation?: Reservation;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const fetchLatestReservations = useCallback(async () => {
     try {
@@ -125,6 +158,93 @@ export default function ReservationsManager({
     });
   }, [reservations, search, dateFilter, statusFilter]);
 
+  const groupedFiltered = useMemo(() => {
+    const groups = new Map<string, Reservation[]>();
+    for (const r of filtered) {
+      const baseRef = formatDisplayRef(r.reference_code);
+      const list = groups.get(baseRef);
+      if (list) {
+        list.push(r);
+      } else {
+        groups.set(baseRef, [r]);
+      }
+    }
+    return Array.from(groups.entries()).map(([baseRef, items]) => {
+      const sorted = [...items].sort((a, b) =>
+        a.start_time.localeCompare(b.start_time)
+      );
+      const primary = sorted[0];
+      const combinedTotal = sorted.reduce(
+        (sum, item) => sum + Number(item.total_amount || 0),
+        0
+      );
+      const courtNames = [
+        ...new Set(sorted.map((item) => item.courts?.name || "Court")),
+      ].join(", ");
+      return {
+        baseRef,
+        primary,
+        items: sorted,
+        combinedTotal,
+        courtNames,
+      };
+    });
+  }, [filtered]);
+
+  const selectedGroup = useMemo(() => {
+    if (!selected) return [];
+    const baseRef = formatDisplayRef(selected.reference_code);
+    return reservations
+      .filter((r) => formatDisplayRef(r.reference_code) === baseRef)
+      .sort((a, b) => a.start_time.localeCompare(b.start_time));
+  }, [selected, reservations]);
+
+  const todayStr = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}-${String(d.getDate()).padStart(2, "0")}`;
+  }, []);
+
+  const reservationsByDate = useMemo(() => {
+    const map = new Map<string, Reservation[]>();
+    for (const r of filtered) {
+      const existing = map.get(r.reservation_date);
+      if (existing) {
+        existing.push(r);
+      } else {
+        map.set(r.reservation_date, [r]);
+      }
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.start_time.localeCompare(b.start_time));
+    }
+    return map;
+  }, [filtered]);
+
+  const calendarCells = useMemo(() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDayOfWeek = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const cells: Array<{ dateStr: string; dayNum: number } | null> = [];
+    for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(
+        day
+      ).padStart(2, "0")}`;
+      cells.push({ dateStr, dayNum: day });
+    }
+    return cells;
+  }, [calendarMonth]);
+
+  const selectedDayReservations = useMemo(
+    () => reservationsByDate.get(selectedDayStr) ?? [],
+    [reservationsByDate, selectedDayStr]
+  );
+
   async function openDetails(r: Reservation) {
     setSelected(r);
     setActionNotes(r.admin_notes || "");
@@ -183,27 +303,50 @@ export default function ReservationsManager({
       const json = await res.json();
       if (!res.ok) {
         setFeedback(json.error || "Action failed.");
+        if (targetReservation) {
+          setToast({
+            message: json.error || "Failed to move booking to Trash.",
+            type: "error",
+          });
+        }
       } else if (action === "move_to_trash") {
-        setReservations((prev) => prev.filter((item) => item.id !== target.id));
-        if (selected?.id === target.id) setSelected(null);
+        const baseRef = formatDisplayRef(target.reference_code);
+        setReservations((prev) =>
+          prev.filter((item) => formatDisplayRef(item.reference_code) !== baseRef)
+        );
+        if (selected && formatDisplayRef(selected.reference_code) === baseRef) {
+          setSelected(null);
+        }
+        setToast({
+          message: `Booking ${baseRef} moved to Trash.`,
+          type: "success",
+          undoReservation: target,
+        });
       } else {
+        const baseRef = formatDisplayRef(target.reference_code);
         setReservations((prev) =>
           prev.map((item) => {
-            if (item.id !== target.id) return item;
+            const isSameGroup =
+              formatDisplayRef(item.reference_code) === baseRef;
+            if (action === "reschedule") {
+              if (item.id !== target.id) return item;
+              return {
+                ...item,
+                reservation_date: newDate,
+                start_time: `${newStartTime}:00`,
+                end_time: `${newEndTime}:00`,
+                court_id: newCourtId,
+                admin_notes: actionNotes,
+              };
+            }
+            if (!isSameGroup) return item;
             if (action === "confirm_payment")
               return { ...item, status: "confirmed", admin_notes: actionNotes };
             if (action === "reject_payment")
               return { ...item, status: "rejected", admin_notes: actionNotes };
             if (action === "cancel")
               return { ...item, status: "cancelled", admin_notes: actionNotes };
-            return {
-              ...item,
-              reservation_date: newDate,
-              start_time: `${newStartTime}:00`,
-              end_time: `${newEndTime}:00`,
-              court_id: newCourtId,
-              admin_notes: actionNotes,
-            };
+            return item;
           })
         );
         setSelected(null);
@@ -241,7 +384,7 @@ export default function ReservationsManager({
     ];
 
     const rows = filtered.map((r) => [
-      r.reference_code,
+      formatDisplayRef(r.reference_code),
       r.status.replace("_", " ").toUpperCase(),
       r.reservation_date,
       formatTime12h(r.start_time),
@@ -294,15 +437,45 @@ export default function ReservationsManager({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={exportToExcel}
-          disabled={filtered.length === 0}
-          className="inline-flex items-center gap-2 bg-[#0F2557] hover:bg-[#1D4ED8] disabled:bg-stone-300 text-white font-bold text-sm px-5 py-3 rounded-xl shadow-xs transition-colors"
-        >
-          <FileSpreadsheet className="w-4 h-4" />
-          Export Excel ({filtered.length})
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* View Toggle */}
+          <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                viewMode === "table"
+                  ? "bg-[#0F2557] text-white"
+                  : "text-stone-600 hover:bg-stone-100"
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              Table
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("calendar")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                viewMode === "calendar"
+                  ? "bg-[#0F2557] text-white"
+                  : "text-stone-600 hover:bg-stone-100"
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              Calendar
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={exportToExcel}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-2 bg-[#0F2557] hover:bg-[#1D4ED8] disabled:bg-stone-300 text-white font-bold text-sm px-5 py-3 rounded-xl shadow-xs transition-colors"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Export Excel ({filtered.length})
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -336,10 +509,11 @@ export default function ReservationsManager({
         </select>
       </div>
 
-      {/* Table */}
-      <div className="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+      {viewMode === "table" ? (
+        /* Table View */
+        <div className="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
             <thead className="bg-stone-50 text-stone-600 font-bold border-b border-stone-200">
               <tr>
                 <th className="px-5 py-3.5">Reference</th>
@@ -352,7 +526,7 @@ export default function ReservationsManager({
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
-              {filtered.length === 0 ? (
+              {groupedFiltered.length === 0 ? (
                 <tr>
                   <td
                     colSpan={7}
@@ -362,23 +536,31 @@ export default function ReservationsManager({
                   </td>
                 </tr>
               ) : (
-                filtered.map((r) => {
+                groupedFiltered.map((group) => {
+                  const r = group.primary;
                   const payment = r.payments?.[0];
                   const hasFlags =
                     payment?.is_duplicate_reference ||
                     payment?.is_amount_mismatch;
                   return (
-                    <tr key={r.id} className="hover:bg-stone-50">
+                    <tr key={group.baseRef} className="hover:bg-stone-50">
                       <td className="px-5 py-4 font-bold text-[#163020]">
-                        {r.reference_code}
-                        {hasFlags && (
-                          <span
-                            title="OCR Flag"
-                            className="ml-2 inline-flex items-center text-amber-600"
-                          >
-                            <AlertTriangle className="w-4 h-4" />
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>{group.baseRef}</span>
+                          {group.items.length > 1 && (
+                            <span className="px-2 py-0.5 rounded-full bg-blue-50 text-[#1D4ED8] text-[10px] font-extrabold">
+                              {group.items.length} slots
+                            </span>
+                          )}
+                          {hasFlags && (
+                            <span
+                              title="OCR Flag"
+                              className="inline-flex items-center text-amber-600"
+                            >
+                              <AlertTriangle className="w-4 h-4" />
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-5 py-4">
                         <div className="font-semibold text-stone-900">
@@ -389,19 +571,31 @@ export default function ReservationsManager({
                         </div>
                       </td>
                       <td className="px-5 py-4">
-                        <div className="font-semibold">
-                          {r.courts?.name || "Court"}
-                        </div>
+                        <div className="font-semibold">{group.courtNames}</div>
                         <div className="text-xs text-stone-500">
                           {r.reservation_date}
                         </div>
                       </td>
                       <td className="px-5 py-4">
-                        {formatTime12h(r.start_time)} –{" "}
-                        {formatTime12h(r.end_time)}
+                        <div className="space-y-0.5">
+                          {group.items.map((slot) => (
+                            <div
+                              key={slot.id}
+                              className="text-xs sm:text-sm whitespace-nowrap"
+                            >
+                              {group.items.length > 1 && (
+                                <span className="font-bold text-[#0F2557]">
+                                  {slot.courts?.name || "Court"}:{" "}
+                                </span>
+                              )}
+                              {formatTime12h(slot.start_time)} –{" "}
+                              {formatTime12h(slot.end_time)}
+                            </div>
+                          ))}
+                        </div>
                       </td>
                       <td className="px-5 py-4 font-bold">
-                        {formatCurrency(r.total_amount)}
+                        {formatCurrency(group.combinedTotal)}
                       </td>
                       <td className="px-5 py-4">
                         <span
@@ -432,15 +626,7 @@ export default function ReservationsManager({
                             type="button"
                             title="Move to Trash"
                             disabled={Boolean(busyAction)}
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Move booking ${r.reference_code} to Trash? You can restore or permanently delete it from Admin Settings.`
-                                )
-                              ) {
-                                void runAction("move_to_trash", r);
-                              }
-                            }}
+                            onClick={() => setTrashConfirmTarget(r)}
                             className="p-1.5 rounded-lg bg-stone-100 hover:bg-red-100 text-stone-500 hover:text-red-600 transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -455,6 +641,259 @@ export default function ReservationsManager({
           </table>
         </div>
       </div>
+      ) : (
+        /* Calendar View */
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-stone-200 shadow-xs p-4 sm:p-6">
+            {/* Month Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCalendarMonth(
+                      (prev) =>
+                        new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
+                    )
+                  }
+                  aria-label="Previous month"
+                  className="p-2 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-700"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <h2 className="text-lg sm:text-xl font-extrabold text-[#0F2557] min-w-[170px] text-center">
+                  {calendarMonth.toLocaleString("en-US", {
+                    month: "long",
+                    year: "numeric",
+                  })}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCalendarMonth(
+                      (prev) =>
+                        new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
+                    )
+                  }
+                  aria-label="Next month"
+                  className="p-2 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-700"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    setCalendarMonth(
+                      new Date(now.getFullYear(), now.getMonth(), 1)
+                    );
+                    setSelectedDayStr(todayStr);
+                  }}
+                  className="ml-1 px-3 py-1.5 rounded-xl border border-stone-200 hover:bg-stone-50 text-xs font-bold text-[#0F2557]"
+                >
+                  Today
+                </button>
+              </div>
+
+              {/* Status Legend */}
+              <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-stone-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                  Pending
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#15803D]" />
+                  Confirmed
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-red-600" />
+                  Rejected
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-stone-400" />
+                  Cancelled
+                </span>
+              </div>
+            </div>
+
+            {/* Day-of-Week Headers */}
+            <div className="grid grid-cols-7 gap-1.5 text-center text-xs font-extrabold uppercase tracking-wider text-stone-400 pb-2">
+              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                <div key={d} className="py-1">
+                  {d}
+                </div>
+              ))}
+            </div>
+
+            {/* Calendar Grid */}
+            <div className="grid grid-cols-7 gap-1.5">
+              {calendarCells.map((cell, idx) => {
+                if (!cell) {
+                  return (
+                    <div
+                      key={`empty-${idx}`}
+                      className="min-h-[92px] sm:min-h-[115px] rounded-xl bg-stone-50/60"
+                    />
+                  );
+                }
+
+                const dayList = reservationsByDate.get(cell.dateStr) ?? [];
+                const isToday = cell.dateStr === todayStr;
+                const isSelected = cell.dateStr === selectedDayStr;
+
+                return (
+                  <div
+                    key={cell.dateStr}
+                    onClick={() => setSelectedDayStr(cell.dateStr)}
+                    className={`min-h-[92px] sm:min-h-[115px] rounded-xl border p-1.5 sm:p-2 cursor-pointer transition-colors flex flex-col ${
+                      isSelected
+                        ? "border-[#1D4ED8] bg-blue-50/40 ring-1 ring-[#1D4ED8]"
+                        : isToday
+                        ? "border-blue-300 bg-blue-50/20 hover:bg-stone-50"
+                        : "border-stone-200 bg-white hover:bg-stone-50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span
+                        className={`text-xs font-extrabold w-6 h-6 rounded-full flex items-center justify-center ${
+                          isToday
+                            ? "bg-[#0F2557] text-white"
+                            : "text-stone-700"
+                        }`}
+                      >
+                        {cell.dayNum}
+                      </span>
+                      {dayList.length > 0 && (
+                        <span className="text-[10px] font-bold text-stone-400">
+                          {dayList.length}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-1 flex-1 overflow-hidden">
+                      {dayList.slice(0, 3).map((r) => (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedDayStr(cell.dateStr);
+                            void openDetails(r);
+                          }}
+                          className={`w-full text-left px-1.5 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold truncate transition-opacity hover:opacity-85 ${
+                            r.status === "confirmed"
+                              ? "bg-green-100 text-[#15803D]"
+                              : r.status === "pending_verification"
+                              ? "bg-amber-100 text-amber-800"
+                              : r.status === "rejected"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-stone-200 text-stone-600"
+                          }`}
+                          title={`${formatTime12h(r.start_time)} • ${r.courts?.name || "Court"} • ${r.customer_name}`}
+                        >
+                          {formatTime12h(r.start_time).replace(":00 ", "")}{" "}
+                          {r.customer_name.split(" ")[0]}
+                        </button>
+                      ))}
+                      {dayList.length > 3 && (
+                        <span className="block text-[10px] font-extrabold text-[#1D4ED8] px-1">
+                          +{dayList.length - 3} more
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Selected Day Bookings Detail List */}
+          <div className="bg-white rounded-2xl border border-stone-200 shadow-xs p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-base font-extrabold text-[#0F2557]">
+                Bookings for{" "}
+                {new Date(`${selectedDayStr}T00:00:00`).toLocaleDateString(
+                  "en-US",
+                  {
+                    weekday: "long",
+                    month: "long",
+                    day: "numeric",
+                    year: "numeric",
+                  }
+                )}
+              </h3>
+              <span className="text-xs font-bold text-stone-500">
+                {selectedDayReservations.length}{" "}
+                {selectedDayReservations.length === 1 ? "booking" : "bookings"}
+              </span>
+            </div>
+
+            {selectedDayReservations.length === 0 ? (
+              <p className="text-sm text-stone-500 py-4 text-center">
+                No reservations for this date.
+              </p>
+            ) : (
+              <div className="divide-y divide-stone-100">
+                {selectedDayReservations.map((r) => (
+                  <div
+                    key={r.id}
+                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-extrabold text-[#163020]">
+                          {formatDisplayRef(r.reference_code)}
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            r.status === "confirmed"
+                              ? "bg-green-100 text-[#15803D]"
+                              : r.status === "pending_verification"
+                              ? "bg-amber-100 text-amber-800"
+                              : r.status === "rejected"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-stone-200 text-stone-700"
+                          }`}
+                        >
+                          {r.status.replace("_", " ")}
+                        </span>
+                      </div>
+                      <p className="text-stone-700 font-semibold mt-0.5">
+                        {formatTime12h(r.start_time)} –{" "}
+                        {formatTime12h(r.end_time)} •{" "}
+                        {r.courts?.name || "Court"} • {r.customer_name}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-[#0F2557]">
+                        {formatCurrency(r.total_amount)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void openDetails(r)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-[#15803D] hover:text-white font-semibold text-xs transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Review
+                      </button>
+                      <button
+                        type="button"
+                        title="Move to Trash"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => setTrashConfirmTarget(r)}
+                        className="p-1.5 rounded-lg bg-stone-100 hover:bg-red-100 text-stone-500 hover:text-red-600 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Review Modal */}
       {selected && (
@@ -466,7 +905,7 @@ export default function ReservationsManager({
                   Booking Review
                 </span>
                 <h2 className="text-2xl font-extrabold text-[#163020]">
-                  {selected.reference_code}
+                  {formatDisplayRef(selected.reference_code)}
                 </h2>
               </div>
               <button
@@ -500,21 +939,58 @@ export default function ReservationsManager({
                   <strong>{selected.number_of_players}</strong>
                 </p>
                 <p>
-                  <span className="text-stone-500">Court:</span>{" "}
-                  <strong>{selected.courts?.name}</strong>
+                  <span className="text-stone-500">Date:</span>{" "}
+                  <strong>{selected.reservation_date}</strong>
                 </p>
-                <p>
-                  <span className="text-stone-500">Date & Time:</span>{" "}
-                  <strong>
-                    {selected.reservation_date} •{" "}
-                    {formatTime12h(selected.start_time)} –{" "}
-                    {formatTime12h(selected.end_time)}
-                  </strong>
-                </p>
+                {selectedGroup.length > 1 ? (
+                  <div>
+                    <span className="text-stone-500 block mb-1">
+                      Booked Courts &amp; Time Slots ({selectedGroup.length}):
+                    </span>
+                    <div className="space-y-1.5">
+                      {selectedGroup.map((slot) => (
+                        <div
+                          key={slot.id}
+                          className="flex items-center justify-between px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs font-semibold"
+                        >
+                          <span>
+                            <strong className="text-[#0F2557]">
+                              {slot.courts?.name || "Court"}
+                            </strong>{" "}
+                            • {formatTime12h(slot.start_time)} –{" "}
+                            {formatTime12h(slot.end_time)}
+                          </span>
+                          <span className="font-bold text-stone-700">
+                            {formatCurrency(slot.total_amount)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <p>
+                      <span className="text-stone-500">Court:</span>{" "}
+                      <strong>{selected.courts?.name}</strong>
+                    </p>
+                    <p>
+                      <span className="text-stone-500">Time:</span>{" "}
+                      <strong>
+                        {formatTime12h(selected.start_time)} –{" "}
+                        {formatTime12h(selected.end_time)}
+                      </strong>
+                    </p>
+                  </>
+                )}
                 <p>
                   <span className="text-stone-500">Total Amount:</span>{" "}
                   <strong className="text-[#15803D] text-base">
-                    {formatCurrency(selected.total_amount)}
+                    {formatCurrency(
+                      selectedGroup.reduce(
+                        (sum, item) => sum + Number(item.total_amount || 0),
+                        0
+                      )
+                    )}
                   </strong>
                 </p>
 
@@ -617,7 +1093,7 @@ export default function ReservationsManager({
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
-                onClick={() => runAction("move_to_trash")}
+                onClick={() => setTrashConfirmTarget(selected)}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 text-sm font-bold mr-auto"
               >
                 {busyAction === "move_to_trash" ? (
@@ -695,6 +1171,116 @@ export default function ReservationsManager({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Move to Trash Confirmation Pop-Up */}
+      {trashConfirmTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Delete Booking"
+          onClick={() => !busyAction && setTrashConfirmTarget(null)}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 sm:p-7 text-center"
+          >
+            <div className="w-14 h-14 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto mb-4">
+              <Trash2 className="w-7 h-7" />
+            </div>
+            <h3 className="text-xl font-extrabold text-[#0F2557]">
+              Are you sure you want to delete?
+            </h3>
+            <p className="text-xs font-bold uppercase tracking-wider text-red-600 mt-1">
+              {formatDisplayRef(trashConfirmTarget.reference_code)} •{" "}
+              {trashConfirmTarget.customer_name}
+            </p>
+            <p className="text-sm text-stone-600 mt-3 leading-relaxed">
+              This booking will be moved to Trash. You can restore it anytime in{" "}
+              <strong className="text-[#0F2557]">Trash on Settings</strong>.
+            </p>
+
+            <div className="mt-6 flex items-center gap-3">
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => setTrashConfirmTarget(null)}
+                className="flex-1 px-4 py-3 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-sm font-bold text-stone-700 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={async () => {
+                  const target = trashConfirmTarget;
+                  await runAction("move_to_trash", target);
+                  setTrashConfirmTarget(null);
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-sm font-bold text-white transition-colors"
+              >
+                {busyAction === "move_to_trash" ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Trash2 className="w-4 h-4" />
+                )}
+                Yes, Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Alert */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl shadow-2xl border text-sm font-bold ${
+            toast.type === "error"
+              ? "bg-red-600 text-white border-red-700"
+              : "bg-[#0F2557] text-white border-blue-900"
+          }`}
+        >
+          <Trash2 className="w-4 h-4 shrink-0 text-blue-200" />
+          <span>{toast.message}</span>
+          {toast.undoReservation && (
+            <button
+              type="button"
+              onClick={async () => {
+                const restoreTarget = toast.undoReservation!;
+                setToast(null);
+                const res = await fetch("/api/admin/reservations", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    reservationId: restoreTarget.id,
+                    action: "restore",
+                  }),
+                });
+                if (res.ok) {
+                  await fetchLatestReservations();
+                  setToast({
+                    message: `Restored ${formatDisplayRef(restoreTarget.reference_code)}.`,
+                    type: "success",
+                  });
+                }
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-extrabold uppercase tracking-wider transition-colors"
+            >
+              Undo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Close toast"
+            className="p-1 rounded-lg hover:bg-white/15"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
     </div>

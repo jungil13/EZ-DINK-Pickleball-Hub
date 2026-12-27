@@ -645,41 +645,40 @@ export default function ReservationClient({
 
     setSubmitting(true);
     try {
-      const referenceCodes: string[] = [];
-      let submittedTotal = 0;
+      const formData = new FormData();
+      formData.append("reservationDate", selectedDate);
+      formData.append(
+        "slots",
+        JSON.stringify(
+          selectedSlots.map((slot) => ({
+            courtId: slot.courtId,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+          }))
+        )
+      );
+      formData.append("customerName", customerName);
+      formData.append("customerMobile", customerMobile);
+      formData.append("customerEmail", customerEmail);
+      formData.append("receipt", receiptFile);
 
-      for (const slot of selectedSlots) {
-        const formData = new FormData();
-        formData.append("courtId", slot.courtId);
-        formData.append("reservationDate", selectedDate);
-        formData.append("startTime", slot.startTime);
-        formData.append("endTime", slot.endTime);
-        formData.append("durationMinutes", "60");
-        formData.append("customerName", customerName);
-        formData.append("customerMobile", customerMobile);
-        formData.append("customerEmail", customerEmail);
-        formData.append("receipt", receiptFile);
-
-        const res = await fetch("/api/reservations", {
-          method: "POST",
-          body: formData,
-        });
-        const json = await res.json();
-        if (!res.ok) {
-          setSubmitError(
-            json.error || `Failed to book ${slot.courtName} (${slot.label}).`
-          );
-          await fetchAvailability(selectedDate);
-          setSubmitting(false);
-          return;
-        }
-        referenceCodes.push(json.referenceCode);
-        submittedTotal += Number(json.totalAmount || slot.price);
+      const res = await fetch("/api/reservations", {
+        method: "POST",
+        body: formData,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setSubmitError(
+          json.error || "Failed to submit reservation. Please try again."
+        );
+        await fetchAvailability(selectedDate);
+        setSubmitting(false);
+        return;
       }
 
       setBookingSuccess({
-        referenceCodes,
-        totalAmount: submittedTotal,
+        referenceCodes: [json.referenceCode],
+        totalAmount: Number(json.totalAmount || totalAmount),
       });
       await fetchAvailability(selectedDate);
     } catch {
@@ -763,15 +762,18 @@ export default function ReservationClient({
             </span>
           </div>
 
-          <div className="mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm sm:text-base font-bold max-w-lg mx-auto">
+          <div className="mb-4 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm sm:text-base font-bold max-w-lg mx-auto">
             Notice: Copy this reference number or screenshot to track your
             status.
           </div>
 
-          <p className="text-base text-stone-600 mb-8">
+          <div className="mb-6 p-4 rounded-2xl bg-blue-50 border border-blue-200 text-[#0F2557] text-sm font-semibold max-w-lg mx-auto">
             Confirmation sent to{" "}
-            <span className="font-semibold text-stone-900">{customerEmail}</span>.
-          </p>
+            <span className="font-extrabold">{customerEmail}</span>. Please
+            check your <span className="font-extrabold">email inbox</span> or{" "}
+            <span className="font-extrabold">spam/junk folder</span> for your
+            status updates.
+          </div>
 
           <button
             type="button"

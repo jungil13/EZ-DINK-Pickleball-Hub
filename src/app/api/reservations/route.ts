@@ -24,14 +24,27 @@ const ALLOWED_MIME_TYPES = new Set([
 const MIN_FILE_SIZE_BYTES = 5 * 1024; // 5KB minimum to reject empty/fake stubs
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
 
-const reservationSchema = z.object({
+const slotItemSchema = z.object({
   courtId: z.string().uuid("Invalid court selected."),
+  startTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, "Invalid start time."),
+  endTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, "Invalid end time."),
+});
+
+const reservationSchema = z.object({
+  courtId: z.string().uuid("Invalid court selected.").optional(),
   reservationDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid reservation date."),
-  startTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, "Invalid start time."),
-  endTime: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, "Invalid end time."),
-  durationMinutes: z.coerce.number().int().min(30).max(240),
+  startTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}(:\d{2})?$/, "Invalid start time.")
+    .optional(),
+  endTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}(:\d{2})?$/, "Invalid end time.")
+    .optional(),
+  durationMinutes: z.coerce.number().int().min(30).max(240).optional(),
+  slots: z.array(slotItemSchema).min(1).max(20).optional(),
   customerName: z.string().trim().min(2, "Full name is required.").max(100),
   customerMobile: z
     .string()
@@ -127,12 +140,26 @@ export async function POST(request: NextRequest) {
 
     const receiptHash = computeFileSha256(receiptBuffer);
 
+    const rawSlots = formData.get("slots");
+    let parsedSlotsInput: unknown = undefined;
+    if (typeof rawSlots === "string" && rawSlots.trim()) {
+      try {
+        parsedSlotsInput = JSON.parse(rawSlots);
+      } catch {
+        return NextResponse.json(
+          { error: "Invalid slots format." },
+          { status: 400 }
+        );
+      }
+    }
+
     const parsed = reservationSchema.safeParse({
-      courtId: formData.get("courtId"),
+      courtId: formData.get("courtId") || undefined,
       reservationDate: formData.get("reservationDate"),
-      startTime: formData.get("startTime"),
-      endTime: formData.get("endTime"),
-      durationMinutes: formData.get("durationMinutes"),
+      startTime: formData.get("startTime") || undefined,
+      endTime: formData.get("endTime") || undefined,
+      durationMinutes: formData.get("durationMinutes") || undefined,
+      slots: parsedSlotsInput,
       customerName: formData.get("customerName"),
       customerMobile: formData.get("customerMobile"),
       customerEmail: formData.get("customerEmail"),
@@ -149,10 +176,25 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
-    const startTimeNorm =
-      data.startTime.length === 5 ? `${data.startTime}:00` : data.startTime;
-    const endTimeNorm =
-      data.endTime.length === 5 ? `${data.endTime}:00` : data.endTime;
+    const requestedSlots =
+      data.slots && data.slots.length > 0
+        ? data.slots
+        : data.courtId && data.startTime && data.endTime
+        ? [
+            {
+              courtId: data.courtId,
+              startTime: data.startTime,
+              endTime: data.endTime,
+            },
+          ]
+        : [];
+
+    if (requestedSlots.length === 0) {
+      return NextResponse.json(
+        { error: "Please select at least one time slot." },
+        { status: 400 }
+      );
+    }
 
     // Prevent past dates
     const today = new Date();
@@ -166,87 +208,86 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const startMin = timeToMinutes(startTimeNorm);
-    let endMin = timeToMinutes(endTimeNorm);
-    if (endMin === 0 && startMin > 0) {
-      endMin = 24 * 60;
-    }
-    const actualDuration = endMin - startMin;
-    if (actualDuration <= 0) {
-      return NextResponse.json(
-        { error: "Invalid time slot range." },
-        { status: 400 }
-      );
-    }
-
     const adminClient = createAdminClient();
 
-    // Prevent reusing the exact same payment screenshot from another reservation
-    const { data: existingReceipts } = await adminClient
-      .from("payments")
-      .select("id, verification_status, created_at, reservations(customer_email)")
-      .eq("receipt_hash", receiptHash)
-      .in("verification_status", ["pending", "verified"])
-      .limit(5);
-
-    if (existingReceipts && existingReceipts.length > 0) {
-      const twoMinutesAgo = Date.now() - 2 * 60 * 1000;
-      const isReused = existingReceipts.some((row) => {
-        if (row.verification_status === "verified") return true;
-        const resObj = Array.isArray(row.reservations)
-          ? row.reservations[0]
-          : row.reservations;
-        const sameEmail =
-          resObj?.customer_email?.toLowerCase() ===
-          data.customerEmail.toLowerCase();
-        const createdMs = new Date(row.created_at).getTime();
-        return !sameEmail || createdMs < twoMinutesAgo;
-      });
-
-      if (isReused) {
-        return NextResponse.json(
-          {
-            error:
-              "This payment screenshot has already been used for another reservation. Please upload a new, genuine payment receipt.",
-          },
-          { status: 409 }
-        );
-      }
-    }
-
-    // Fetch authoritative court & pricing rules
-    const [{ data: courtData }, { data: rulesData }, { data: siteSettings }] =
+    // Fetch authoritative courts, pricing rules, and site settings once
+    const uniqueCourtIds = [...new Set(requestedSlots.map((s) => s.courtId))];
+    const [{ data: courtsData }, { data: rulesData }, { data: siteSettings }] =
       await Promise.all([
         adminClient
           .from("courts")
           .select("*")
-          .eq("id", data.courtId)
-          .single(),
+          .in("id", uniqueCourtIds)
+          .eq("is_active", true),
         adminClient.from("pricing_rules").select("*").eq("is_active", true),
         adminClient.from("site_settings").select("*").limit(1).single(),
       ]);
 
-    const court = courtData as Court | null;
-    if (!court || !court.is_active) {
-      return NextResponse.json(
-        { error: "Selected court is currently unavailable." },
-        { status: 400 }
-      );
+    const courtMap = new Map(
+      ((courtsData ?? []) as Court[]).map((c) => [c.id, c])
+    );
+
+    const preparedSlots: Array<{
+      courtId: string;
+      courtName: string;
+      startTime: string;
+      endTime: string;
+      durationMinutes: number;
+      hourlyRate: number;
+      slotAmount: number;
+    }> = [];
+
+    for (const s of requestedSlots) {
+      const court = courtMap.get(s.courtId);
+      if (!court) {
+        return NextResponse.json(
+          { error: "Selected court is currently unavailable." },
+          { status: 400 }
+        );
+      }
+      const startTimeNorm =
+        s.startTime.length === 5 ? `${s.startTime}:00` : s.startTime;
+      const endTimeNorm =
+        s.endTime.length === 5 ? `${s.endTime}:00` : s.endTime;
+
+      const startMin = timeToMinutes(startTimeNorm);
+      let endMin = timeToMinutes(endTimeNorm);
+      if (endMin === 0 && startMin > 0) {
+        endMin = 24 * 60;
+      }
+      const actualDuration = endMin - startMin;
+      if (actualDuration <= 0) {
+        return NextResponse.json(
+          { error: "Invalid time slot range." },
+          { status: 400 }
+        );
+      }
+
+      const hourlyRate = getHourlyRateForSlot({
+        dateStr: data.reservationDate,
+        startTime: startTimeNorm,
+        courtId: s.courtId,
+        pricingRules: (rulesData ?? []) as PricingRule[],
+      });
+      const slotAmount = Number(((hourlyRate * actualDuration) / 60).toFixed(2));
+
+      preparedSlots.push({
+        courtId: s.courtId,
+        courtName: court.name,
+        startTime: startTimeNorm,
+        endTime: endTimeNorm,
+        durationMinutes: actualDuration,
+        hourlyRate,
+        slotAmount,
+      });
     }
 
-    const hourlyRate = getHourlyRateForSlot({
-      dateStr: data.reservationDate,
-      startTime: startTimeNorm,
-      courtId: data.courtId,
-      pricingRules: (rulesData ?? []) as PricingRule[],
-    });
-
     const totalAmount = Number(
-      ((hourlyRate * actualDuration) / 60).toFixed(2)
+      preparedSlots.reduce((sum, s) => sum + s.slotAmount, 0).toFixed(2)
     );
     const referenceCode = generateReferenceCode();
 
-    // Upload payment screenshot to private bucket using verified binary MIME type
+    // Upload payment screenshot once to private bucket using verified binary MIME type
     const ext =
       detectedMime === "image/png"
         ? "png"
@@ -270,55 +311,84 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Atomically create reservation + payment
-    const { data: rpcResult, error: rpcError } = await adminClient.rpc(
-      "create_reservation_with_payment",
-      {
-        p_reference_code: referenceCode,
-        p_court_id: data.courtId,
-        p_reservation_date: data.reservationDate,
-        p_start_time: startTimeNorm,
-        p_end_time: endTimeNorm,
-        p_duration_minutes: actualDuration,
-        p_customer_name: data.customerName,
-        p_customer_mobile: data.customerMobile,
-        p_customer_email: data.customerEmail,
-        p_number_of_players: data.numberOfPlayers,
-        p_hourly_rate: hourlyRate,
-        p_total_amount: totalAmount,
-        p_receipt_storage_path: storagePath,
-        p_ocr_amount: data.ocrAmount ?? null,
-        p_ocr_reference: data.ocrReference ?? null,
-        p_ocr_raw_text: data.ocrRawText ?? null,
-      }
-    );
+    const createdReservationIds: string[] = [];
+    const createdPaymentIds: string[] = [];
 
-    if (rpcError) {
-      // Clean up orphaned receipt
-      await adminClient.storage.from("payment-receipts").remove([storagePath]);
-      return NextResponse.json(
-        { error: rpcError.message || "Selected slot is no longer available." },
-        { status: 409 }
+    for (let i = 0; i < preparedSlots.length; i++) {
+      const slot = preparedSlots[i];
+      const slotRefCode =
+        i === 0 ? referenceCode : `${referenceCode}-${i + 1}`;
+
+      const { data: rpcResult, error: rpcError } = await adminClient.rpc(
+        "create_reservation_with_payment",
+        {
+          p_reference_code: slotRefCode,
+          p_court_id: slot.courtId,
+          p_reservation_date: data.reservationDate,
+          p_start_time: slot.startTime,
+          p_end_time: slot.endTime,
+          p_duration_minutes: slot.durationMinutes,
+          p_customer_name: data.customerName,
+          p_customer_mobile: data.customerMobile,
+          p_customer_email: data.customerEmail,
+          p_number_of_players: data.numberOfPlayers,
+          p_hourly_rate: slot.hourlyRate,
+          p_total_amount: slot.slotAmount,
+          p_receipt_storage_path: storagePath,
+          p_ocr_amount: data.ocrAmount ?? null,
+          p_ocr_reference: data.ocrReference ?? null,
+          p_ocr_raw_text: data.ocrRawText ?? null,
+        }
       );
+
+      if (rpcError) {
+        // Roll back any already-created slots from this batch and clean up receipt
+        if (createdReservationIds.length > 0) {
+          await adminClient
+            .from("reservations")
+            .delete()
+            .in("id", createdReservationIds);
+        }
+        await adminClient.storage.from("payment-receipts").remove([storagePath]);
+        return NextResponse.json(
+          {
+            error:
+              rpcError.message ||
+              `${slot.courtName} slot is no longer available.`,
+          },
+          { status: 409 }
+        );
+      }
+
+      if (rpcResult?.reservation_id) {
+        createdReservationIds.push(rpcResult.reservation_id);
+      }
+      if (rpcResult?.payment_id) {
+        createdPaymentIds.push(rpcResult.payment_id);
+      }
     }
 
-    // Save receipt SHA-256 hash for duplicate/fake-receipt detection
-    if (rpcResult?.payment_id) {
+    // Save receipt SHA-256 hash
+    if (createdPaymentIds.length > 0) {
       await adminClient
         .from("payments")
         .update({ receipt_hash: receiptHash })
-        .eq("id", rpcResult.payment_id);
+        .in("id", createdPaymentIds);
     }
 
-    // Release any temporary slot hold now that the reservation is submitted
-    await adminClient
-      .from("slot_holds")
-      .delete()
-      .eq("court_id", data.courtId)
-      .eq("reservation_date", data.reservationDate)
-      .eq("start_time", startTimeNorm);
+    // Release temporary slot holds for all booked slots
+    await Promise.all(
+      preparedSlots.map((slot) =>
+        adminClient
+          .from("slot_holds")
+          .delete()
+          .eq("court_id", slot.courtId)
+          .eq("reservation_date", data.reservationDate)
+          .eq("start_time", slot.startTime)
+      )
+    );
 
-    // Send emails (non-blocking for user response)
+    // Send 1 combined email to customer and 1 to admin
     const emailEnabled = siteSettings?.email_notifications_enabled !== false;
     let customerEmailResult: {
       sent: boolean;
@@ -330,6 +400,10 @@ export async function POST(request: NextRequest) {
       const adminEmail =
         siteSettings?.admin_notification_email ||
         process.env.ADMIN_NOTIFICATION_EMAIL;
+      const firstSlot = preparedSlots[0];
+      const combinedCourtNames = [
+        ...new Set(preparedSlots.map((s) => s.courtName)),
+      ].join(", ");
 
       const [custRes] = await Promise.all([
         sendReservationEmail({
@@ -337,12 +411,17 @@ export async function POST(request: NextRequest) {
           eventType: "reservation_submitted",
           referenceCode,
           customerName: data.customerName,
-          courtName: court.name,
+          courtName: combinedCourtNames,
           reservationDate: data.reservationDate,
-          startTime: startTimeNorm,
-          endTime: endTimeNorm,
+          startTime: firstSlot.startTime,
+          endTime: firstSlot.endTime,
           totalAmount,
           numberOfPlayers: data.numberOfPlayers,
+          slots: preparedSlots.map((s) => ({
+            courtName: s.courtName,
+            startTime: s.startTime,
+            endTime: s.endTime,
+          })),
         }),
         adminEmail
           ? sendReservationEmail({
@@ -350,11 +429,16 @@ export async function POST(request: NextRequest) {
               eventType: "admin_new_reservation",
               referenceCode,
               customerName: data.customerName,
-              courtName: court.name,
+              courtName: combinedCourtNames,
               reservationDate: data.reservationDate,
-              startTime: startTimeNorm,
-              endTime: endTimeNorm,
+              startTime: firstSlot.startTime,
+              endTime: firstSlot.endTime,
               totalAmount,
+              slots: preparedSlots.map((s) => ({
+                courtName: s.courtName,
+                startTime: s.startTime,
+                endTime: s.endTime,
+              })),
             })
           : Promise.resolve(null),
       ]);
@@ -365,7 +449,8 @@ export async function POST(request: NextRequest) {
       {
         success: true,
         referenceCode,
-        reservationId: rpcResult?.reservation_id,
+        reservationId: createdReservationIds[0],
+        reservationIds: createdReservationIds,
         totalAmount,
         emailSent: customerEmailResult?.sent ?? false,
         emailError: customerEmailResult?.error ?? null,

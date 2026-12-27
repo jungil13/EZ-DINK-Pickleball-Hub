@@ -22,6 +22,11 @@ interface SendReservationEmailParams {
   totalAmount: number;
   numberOfPlayers?: number;
   reason?: string;
+  slots?: Array<{
+    courtName: string;
+    startTime: string;
+    endTime: string;
+  }>;
 }
 
 function buildEmailHtml(params: SendReservationEmailParams): {
@@ -33,9 +38,17 @@ function buildEmailHtml(params: SendReservationEmailParams): {
   timeRange: string;
   amountStr: string;
 } {
-  const timeRange = `${formatTime12h(params.startTime)} - ${formatTime12h(
-    params.endTime
-  )}`;
+  const hasMultipleSlots = Boolean(params.slots && params.slots.length > 1);
+  const timeRange = hasMultipleSlots
+    ? params
+        .slots!.map(
+          (s) =>
+            `${s.courtName}: ${formatTime12h(s.startTime)} - ${formatTime12h(
+              s.endTime
+            )}`
+        )
+        .join(" | ")
+    : `${formatTime12h(params.startTime)} - ${formatTime12h(params.endTime)}`;
   const amountStr = formatCurrency(params.totalAmount);
 
   const badgeMap: Record<
@@ -127,6 +140,27 @@ function buildEmailHtml(params: SendReservationEmailParams): {
                       <td style="padding:6px 0;color:#6B7280;font-size:14px;">Reference Code</td>
                       <td style="padding:6px 0;text-align:right;font-weight:700;font-size:15px;color:#111827;">${params.referenceCode}</td>
                     </tr>
+                    ${
+                      hasMultipleSlots
+                        ? `
+                    <tr>
+                      <td style="padding:6px 0;color:#6B7280;font-size:14px;">Date</td>
+                      <td style="padding:6px 0;text-align:right;font-weight:600;font-size:14px;">${params.reservationDate}</td>
+                    </tr>
+                    <tr>
+                      <td colspan="2" style="padding:8px 0 4px;color:#6B7280;font-size:14px;">Booked Courts &amp; Time Slots</td>
+                    </tr>
+                    ${params
+                      .slots!.map(
+                        (s) => `
+                    <tr>
+                      <td style="padding:4px 0;color:#111827;font-weight:600;font-size:14px;">${s.courtName}</td>
+                      <td style="padding:4px 0;text-align:right;font-weight:600;font-size:14px;">${formatTime12h(s.startTime)} - ${formatTime12h(s.endTime)}</td>
+                    </tr>`
+                      )
+                      .join("")}
+                        `
+                        : `
                     <tr>
                       <td style="padding:6px 0;color:#6B7280;font-size:14px;">Court</td>
                       <td style="padding:6px 0;text-align:right;font-weight:600;font-size:14px;">${params.courtName}</td>
@@ -138,7 +172,8 @@ function buildEmailHtml(params: SendReservationEmailParams): {
                     <tr>
                       <td style="padding:6px 0;color:#6B7280;font-size:14px;">Time</td>
                       <td style="padding:6px 0;text-align:right;font-weight:600;font-size:14px;">${timeRange}</td>
-                    </tr>
+                    </tr>`
+                    }
                     <tr>
                       <td style="padding:10px 0 0;border-top:1px solid #E5E7EB;color:#111827;font-weight:700;font-size:15px;">Total Amount</td>
                       <td style="padding:10px 0 0;border-top:1px solid #E5E7EB;text-align:right;color:#15803D;font-weight:800;font-size:18px;">${amountStr}</td>
