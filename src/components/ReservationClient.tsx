@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import Image from "next/image";
 import {
   Calendar as CalendarIcon,
@@ -153,9 +153,6 @@ export default function ReservationClient({
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState("");
   const [agreedToTerms, setAgreedToTerms] = useState(false);
-  const [hasReadTerms, setHasReadTerms] = useState(false);
-  const [termsModalOpen, setTermsModalOpen] = useState(false);
-  const termsBodyRef = useRef<HTMLDivElement>(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -313,23 +310,9 @@ export default function ReservationClient({
   }, [conflictNotice]);
 
   useEffect(() => {
-    if (!termsModalOpen) return;
-    const raf = requestAnimationFrame(() => {
-      const el = termsBodyRef.current;
-      if (el && el.scrollHeight <= el.clientHeight + 24) {
-        setHasReadTerms(true);
-      }
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [termsModalOpen]);
-
-  useEffect(() => {
-    if (!qrModalOpen && !termsModalOpen) return;
+    if (!qrModalOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setQrModalOpen(false);
-        setTermsModalOpen(false);
-      }
+      if (e.key === "Escape") setQrModalOpen(false);
     };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -338,7 +321,7 @@ export default function ReservationClient({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [qrModalOpen, termsModalOpen]);
+  }, [qrModalOpen]);
 
   // Supabase Realtime
   useEffect(() => {
@@ -810,7 +793,6 @@ export default function ReservationClient({
     setReceiptFile(null);
     setReceiptPreviewUrl("");
     setAgreedToTerms(false);
-    setHasReadTerms(false);
     setSubmitError("");
   }
 
@@ -1566,31 +1548,18 @@ export default function ReservationClient({
                 type="checkbox"
                 required
                 checked={agreedToTerms}
-                onChange={(e) => {
-                  if (e.target.checked) {
-                    if (!hasReadTerms) {
-                      setTermsModalOpen(true);
-                    } else {
-                      setAgreedToTerms(true);
-                    }
-                  } else {
-                    setAgreedToTerms(false);
-                  }
-                }}
+                onChange={(e) => setAgreedToTerms(e.target.checked)}
                 className="mt-0.5 w-5 h-5 rounded border-stone-300 text-[#1D4ED8] focus:ring-[#1D4ED8] accent-[#1D4ED8] shrink-0 cursor-pointer"
               />
               <span className="text-sm text-stone-700 leading-snug">
                 I agree to the customer{" "}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setTermsModalOpen(true);
-                  }}
-                  className="font-bold text-[#1D4ED8] underline hover:text-[#0F2557] cursor-pointer"
+                <a
+                  href="/terms"
+                  target="_blank"
+                  className="font-bold text-[#1D4ED8] underline hover:text-[#0F2557]"
                 >
                   terms and conditions
-                </button>{" "}
+                </a>{" "}
                 of EZ Dink Pickleball Hub
               </span>
             </label>
@@ -1668,379 +1637,6 @@ export default function ReservationClient({
             >
               Choose Another Time Slot
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* Terms & Conditions Modal */}
-      {termsModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="EZ Dink Pickleball Hub Court Booking Terms and Conditions"
-          onClick={() => setTermsModalOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-2xl max-h-[88vh] bg-white rounded-3xl shadow-2xl flex flex-col overflow-hidden"
-          >
-            {/* Header */}
-            <div className="px-6 py-5 border-b border-stone-200 flex items-center justify-between gap-4 bg-[#0F2557] text-white shrink-0">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#93C5FD]">
-                  EZ DINK PICKLEBALL HUB
-                </p>
-                <h3 className="text-lg sm:text-xl font-black tracking-tight mt-0.5">
-                  Court Booking Terms &amp; Conditions
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTermsModalOpen(false)}
-                aria-label="Close terms and conditions"
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Scrollable Body */}
-            <div
-              ref={termsBodyRef}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
-                  setHasReadTerms(true);
-                }
-              }}
-              className="p-6 sm:p-8 overflow-y-auto space-y-5 text-sm text-stone-700 leading-relaxed"
-            >
-              <p>
-                Please read these Terms &amp; Conditions carefully before
-                proceeding with your reservation and payment. By making a
-                reservation and completing payment through our online booking
-                platform, you acknowledge that you have read, understood, and
-                agreed to the following terms.
-              </p>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  1. BOOKING AND PAYMENT
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    All court reservations must be made through our official
-                    online booking platform.
-                  </li>
-                  <li>
-                    Full payment is required to confirm and secure a
-                    reservation.
-                  </li>
-                  <li>
-                    A booking is considered confirmed only after successful
-                    payment and receipt of booking confirmation.
-                  </li>
-                  <li>
-                    Customers are responsible for ensuring that their selected
-                    date, time, and court are correct before completing payment.
-                  </li>
-                  <li>Reservations are subject to availability.</li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  2. CANCELLATIONS, REFUNDS AND RESCHEDULING
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    All confirmed bookings are non-refundable and
-                    non-transferable. Once payment has been successfully
-                    completed, cancellations initiated by the customer will not
-                    qualify for a refund.
-                  </li>
-                  <li>
-                    Failure to show up for a reservation (no-show) will result
-                    in forfeiture of the booking fee.
-                  </li>
-                  <li>
-                    Customers who arrive late will not be entitled to an
-                    extension of their reserved playing time. The reservation
-                    will still end at the originally scheduled time.
-                  </li>
-                  <li>
-                    Requests for rescheduling must be made at least [24 hours]
-                    before the scheduled booking and are subject to management
-                    approval and court availability.
-                  </li>
-                  <li>
-                    Management reserves the right to cancel or reschedule
-                    bookings due to unforeseen circumstances, facility issues,
-                    unsafe playing conditions, or events beyond our reasonable
-                    control. In such cases, customers will be offered an
-                    appropriate alternative arrangement, such as rescheduling or
-                    a refund, as applicable.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  3. ASSUMPTION OF RISK AND PERSONAL SAFETY
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    Pickleball is a physical sporting activity that involves
-                    inherent risks, including slips, falls, collisions, muscle
-                    strains, sprains, and other injuries.
-                  </li>
-                  <li>
-                    Customers acknowledge and voluntarily accept the ordinary
-                    risks associated with participating in pickleball and using
-                    the facility.
-                  </li>
-                  <li>
-                    Customers are responsible for assessing their own physical
-                    fitness and ensuring that they are physically capable of
-                    participating.
-                  </li>
-                  <li>
-                    Customers are encouraged to warm up properly and use
-                    appropriate sports attire and footwear.
-                  </li>
-                  <li>
-                    Customers must immediately inform management of any injury,
-                    accident, or unsafe condition.
-                  </li>
-                  <li>
-                    Our facility shall not be held responsible for injuries,
-                    accidents, or damages arising from the ordinary risks of
-                    gameplay or the customer&apos;s own actions, except where
-                    liability cannot legally be excluded.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  4. PERSONAL BELONGINGS
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    Customers are solely responsible for their personal
-                    belongings, including but not limited to mobile phones,
-                    wallets, bags, paddles, shoes, and other valuables.
-                  </li>
-                  <li>
-                    Management shall not be responsible for any lost, misplaced,
-                    stolen, or damaged personal belongings within the facility,
-                    except where liability is imposed by applicable law.
-                  </li>
-                  <li>
-                    Customers are advised not to leave valuables unattended.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  5. FACILITY RULES AND PROPER CONDUCT
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    All customers and guests must observe proper conduct and
-                    respect fellow players, staff, and other facility users.
-                  </li>
-                  <li>
-                    Proper sports attire and appropriate non-marking court shoes
-                    are required.
-                  </li>
-                  <li>
-                    Running, roughhousing, fighting, abusive language,
-                    harassment, and disruptive behavior are strictly prohibited.
-                  </li>
-                  <li>
-                    Smoking, illegal substances, and intoxicated or disorderly
-                    behavior are not permitted within the facility.
-                  </li>
-                  <li>
-                    Customers must follow all instructions and safety guidelines
-                    issued by management and staff.
-                  </li>
-                  <li>
-                    Management reserves the right to refuse entry or remove any
-                    individual who violates facility rules or behaves in a
-                    manner that threatens the safety, comfort, or enjoyment of
-                    others, without a refund where permitted by law.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  6. COURT USAGE AND TIME LIMITS
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    Customers may only use the court during their confirmed
-                    reservation period.
-                  </li>
-                  <li>
-                    Playing time must end promptly at the scheduled reservation
-                    time to accommodate subsequent bookings.
-                  </li>
-                  <li>
-                    Customers must vacate the court promptly after their
-                    session.
-                  </li>
-                  <li>
-                    Customers are responsible for ensuring that their guests and
-                    fellow players also follow facility rules.
-                  </li>
-                  <li>
-                    Any additional playing time is subject to availability and
-                    must be approved and paid for through management.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  7. DAMAGE TO PROPERTY AND EQUIPMENT
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    Customers shall be held responsible for any damage to the
-                    facility, court surfaces, equipment, furniture, or other
-                    property caused by their intentional actions, misuse, or
-                    negligence.
-                  </li>
-                  <li>
-                    The cost of repair or replacement of damaged property may be
-                    charged to the responsible customer.
-                  </li>
-                  <li>
-                    Customers must immediately report any damage or malfunction
-                    they notice during their visit.
-                  </li>
-                  <li>
-                    Unauthorized movement, misuse, or removal of facility
-                    equipment is prohibited.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  8. MINORS AND CHILDREN
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    Minors must be accompanied or supervised by a responsible
-                    adult.
-                  </li>
-                  <li>
-                    Parents or guardians are responsible for the conduct,
-                    safety, and supervision of the minors under their care.
-                  </li>
-                  <li>
-                    Management reserves the right to restrict unsupervised
-                    minors from using the facility.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  9. MANAGEMENT RIGHTS
-                </h4>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    Management reserves the right to enforce facility rules and
-                    take reasonable measures to maintain a safe, clean, and
-                    enjoyable environment.
-                  </li>
-                  <li>
-                    Management may refuse service to individuals who repeatedly
-                    violate facility policies, engage in misconduct, or pose a
-                    safety risk to others.
-                  </li>
-                  <li>
-                    Management reserves the right to modify facility rules and
-                    policies when necessary. Any material changes to booking
-                    terms will be communicated to customers and will not
-                    retroactively alter confirmed bookings unless required by
-                    law.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-extrabold text-[#0F2557]">
-                  10. ACCEPTANCE OF TERMS
-                </h4>
-                <p>
-                  By proceeding with an online reservation and completing
-                  payment, the customer confirms that:
-                </p>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>
-                    They have read and understood these Terms &amp; Conditions.
-                  </li>
-                  <li>
-                    They agree to comply with all facility rules and policies.
-                  </li>
-                  <li>
-                    They understand and accept the ordinary risks associated
-                    with playing pickleball.
-                  </li>
-                  <li>
-                    They understand the cancellation, no-show, and refund
-                    policies.
-                  </li>
-                  <li>
-                    They accept responsibility for the conduct of the guests
-                    included in their reservation.
-                  </li>
-                </ul>
-              </div>
-
-              <p className="font-semibold text-[#0F2557] pt-2">
-                Thank you for choosing our facility! We appreciate your
-                cooperation in helping us maintain a safe, enjoyable, and
-                welcoming environment for everyone.
-              </p>
-            </div>
-
-            {/* Footer */}
-            <div className="px-6 py-4 border-t border-stone-200 bg-stone-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
-              <span className="text-xs font-semibold text-amber-700">
-                {!hasReadTerms
-                  ? "Please scroll down to read all terms to proceed."
-                  : "Thank you for reading the Terms & Conditions."}
-              </span>
-              <div className="flex items-center gap-3 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setTermsModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-sm font-bold text-stone-700 transition-colors"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasReadTerms}
-                  onClick={() => {
-                    setAgreedToTerms(true);
-                    setTermsModalOpen(false);
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-[#0F2557] hover:bg-[#1D4ED8] disabled:bg-stone-300 disabled:text-stone-500 disabled:cursor-not-allowed text-white text-sm font-bold transition-colors"
-                >
-                  I Agree &amp; Close
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}
